@@ -1,0 +1,98 @@
+// ==============================================================================
+// Lightweight Offline Desktop Visual Enhancement Overlay for Windows 11
+// Core Application Coordinator
+// ==============================================================================
+
+#pragma once
+
+#include "Types.h"
+#include "CaptureManager.h"
+#include "D3D11Renderer.h"
+#include "ShaderPipeline.h"
+#include "OverlayWindow.h"
+#include "HotkeyManager.h"
+#include "ProfileManager.h"
+#include "Profiler.h"
+#include "ControlChannel.h"
+
+#include <string>
+#include <vector>
+
+namespace DesktopOverlay {
+
+    // One entry per DXGI output (same index space the capture subsystem uses)
+    struct MonitorDesc {
+        int      x = 0;
+        int      y = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        bool     isPrimary = false;
+        std::wstring deviceName;
+    };
+
+    class App {
+    public:
+        App();
+        ~App();
+
+        bool Initialize(HINSTANCE hInstance);
+        int Run();
+        void Shutdown();
+
+        // Control API
+        void ToggleEnhancement();
+        void SetEnhancementEnabled(bool enabled);
+        void NextProfile();
+        void PrevProfile();
+        void ResetEffects();
+        void SetProcessingMode(ProcessingMode mode);
+        bool SetTargetMonitor(uint32_t monitorIndex);
+
+    private:
+        void ProcessFrame();
+        void OnHotkeyAction(HotkeyAction action);
+        void PollControlChannel();
+        void PublishStatus(bool force);
+        const EffectSettings& CurrentSettings() const;
+
+        HINSTANCE m_HInstance = nullptr;
+        bool m_IsRunning = false;
+        bool m_EnhancementActive = false;
+        ProcessingMode m_Mode = ProcessingMode::Balanced;
+
+        // Subsystems
+        OverlayWindow   m_Overlay;
+        D3D11Renderer   m_Renderer;
+        CaptureManager  m_Capture;
+        ShaderPipeline  m_Pipeline;
+        HotkeyManager   m_Hotkeys;
+        ProfileManager  m_Profiles;
+        Profiler        m_Profiler;
+        ControlChannel  m_Control;
+
+        // Live settings pushed from the OptiShade control panel
+        EffectSettings m_LiveSettings;
+        bool m_UseLiveSettings = false;
+
+        // The overlay window stays hidden until a real frame has been presented,
+        // so the user never sees an empty black surface covering the desktop.
+        bool m_FirstFramePresented = false;
+
+        std::vector<MonitorDesc> m_Monitors;
+
+        // Frame statistics
+        LARGE_INTEGER m_QpcFrequency = {};
+        LARGE_INTEGER m_FpsWindowStart = {};
+        uint32_t m_FramesInWindow = 0;
+        float m_MeasuredFps = 0.0f;
+        ULONGLONG m_LastStatusTick = 0;
+
+        uint32_t m_Width = 1920;
+        uint32_t m_Height = 1080;
+        int m_PosX = 0;
+        int m_PosY = 0;
+        uint32_t m_TargetMonitorIndex = 0;
+        HANDLE m_ParentProcess = nullptr;
+    };
+
+} // namespace DesktopOverlay

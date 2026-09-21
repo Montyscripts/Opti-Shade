@@ -1,0 +1,10 @@
+{
+  "name": "Remix Remix Remix Remix Remix Remix Remix Remix Remix Remix Desktop Visual Enhancement Overlay",
+  "description": "Lightweight offline real-time GPU visual enhancement overlay for Windows 11 with D3D11/HLSL pipeline, color grading, adaptive sharpening, and 3D LUTs.",
+  "requestFramePermissions": [
+    "display-capture"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
