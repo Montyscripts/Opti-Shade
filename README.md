@@ -5,7 +5,7 @@
 
 <div align="center">
 
-[![Status](https://img.shields.io/badge/Status-Active%20Development-orange)](https://github.com/Montyscripts/OptiShade)
+[![Status](https://img.shields.io/badge/Status-Active%20Development-orange)](https://github.com/Montyscripts/Opti-Shade)
 [![License](https://img.shields.io/badge/License-Not%20Yet%20Set-lightgrey.svg)](#-license)
 [![Engine: C++20 / D3D11](https://img.shields.io/badge/Engine-C%2B%2B20%20%2F%20D3D11-0078D4.svg?logo=cplusplus&logoColor=white)](native-windows)
 [![UI: Electron + React](https://img.shields.io/badge/UI-Electron%20%2B%20React-47848F.svg?logo=electron&logoColor=white)](src)
@@ -67,7 +67,7 @@ Most "screen enhancer" tools are either display-driver gamma tricks or cloud-con
 ### From Source (currently the only option)
 
 ```powershell
-git clone https://github.com/Montyscripts/OptiShade.git
+git clone https://github.com/Montyscripts/Opti-Shade.git
 cd OptiShade
 npm install
 ```
