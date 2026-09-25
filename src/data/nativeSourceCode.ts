@@ -1,8 +1,6 @@
 import overlayBat from '../../overlay.bat?raw';
 import runLocalhostBat from '../../run_localhost.bat?raw';
-import serveLocalhostPs1 from '../../serve_localhost.ps1?raw';
-import readmeWindowsTxt from '../../README_WINDOWS.txt?raw';
-import windowsOverlayCs from '../../engine/WindowsOverlay.cs?raw';
+import windowsOverlayCs from '../../native-windows/engine/WindowsOverlay.cs?raw';
 import customProfileJson from '../../custom_profile.json?raw';
 import packageJson from '../../package.json?raw';
 import indexHtml from '../../index.html?raw';
@@ -67,13 +65,6 @@ export const NATIVE_FILES: NativeFile[] = [
     content: runLocalhostBat
   },
   {
-    path: 'serve_localhost.ps1',
-    name: 'serve_localhost.ps1',
-    category: 'Run Scripts',
-    language: 'powershell',
-    content: serveLocalhostPs1
-  },
-  {
     path: 'package.json',
     name: 'package.json',
     category: 'Web Studio',
@@ -102,14 +93,7 @@ export const NATIVE_FILES: NativeFile[] = [
     content: tsConfigJson
   },
   {
-    path: 'README_WINDOWS.txt',
-    name: 'README_WINDOWS.txt',
-    category: 'Run Scripts',
-    language: 'text',
-    content: readmeWindowsTxt
-  },
-  {
-    path: 'engine/WindowsOverlay.cs',
+    path: 'native-windows/engine/WindowsOverlay.cs',
     name: 'WindowsOverlay.cs',
     category: 'Core C++',
     language: 'csharp',
