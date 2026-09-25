@@ -53,42 +53,86 @@ Most "screen enhancer" tools are either display-driver gamma tricks or cloud-con
 
 ## 🚀 Quick Start
 
-### Requirements (install these first)
+You only need to do the setup **once**. After that, double-click one file to open the app.
 
-| Requirement | Notes |
-|---|---|
-| **Windows 11 or Windows 10**, 64-bit | Required — the engine is a native Win32/D3D11 application. |
-| **Node.js** | For the Electron/React front end. |
-| **Visual Studio 2022 Community** | With the **Desktop development with C++** workload, for building the native engine. |
-| **CMake** | `winget install Kitware.CMake`, the [official installer](https://cmake.org/download/), or via the Visual Studio Installer's C++ CMake tools. |
+### 1. Install these three things (one time)
+
+| # | What | Where to get it |
+|---|------|-----------------|
+| 1 | **Node.js** (LTS) | [https://nodejs.org](https://nodejs.org) — run the installer, click Next until it finishes |
+| 2 | **Visual Studio 2022 Build Tools** *or* **Visual Studio Community** | [https://visualstudio.microsoft.com/downloads/](https://visualstudio.microsoft.com/downloads/) — during setup, check **“Desktop development with C++”** |
+| 3 | **CMake** | Open PowerShell and run: `winget install Kitware.CMake` |
+
+You need **Windows 10 or 11** (64-bit).
 
 ---
 
-### From Source (currently the only option)
+### 2. Download OptiShade
+
+**Option A — with Git**
 
 ```powershell
 git clone https://github.com/Montyscripts/Opti-Shade.git
-cd OptiShade
-npm install
+cd Opti-Shade
 ```
 
-Build the native D3D11 engine:
+**Option B — without Git**
+
+1. Open the GitHub page → green **Code** button → **Download ZIP**
+2. Unzip it somewhere easy, e.g. `Desktop\OptiShade`
+3. Open that folder
+
+---
+
+### 3. First-time setup (one time)
+
+Open **PowerShell** in the OptiShade folder (Shift + right-click empty space → *Open in Terminal*), then run:
 
 ```powershell
+npm install
 cd native-windows
 .\build.bat
+cd ..
 ```
 
-Expect `[SUCCESS] Real Direct3D 11 engine built successfully!`. The compiled `DesktopVisualEnhanceOverlay.exe` and its shaders are copied into the project root automatically.
+Wait until you see **`[SUCCESS] Real Direct3D 11 engine built successfully`**.
 
-**Daily use** — open two terminals from the project root:
+---
 
-| Terminal | Command | Purpose |
-|---|---|---|
-| 1 (leave running) | `.\run_localhost.bat` | Starts the Vite dev server |
-| 2 (regular PowerShell, not Administrator) | `npm start` | Launches the OptiShade app |
+### 4. Start the app (every day)
 
-From the **Viewport** tab, click **Enhance this screen**. Your desktop is now being captured, graded on the GPU, and painted back on top — move a slider and watch it update live. Pick a different display from the monitor dropdown to move the overlay.
+Double-click:
+
+**`Start OptiShade.vbs`**
+
+That’s it. The control panel opens by itself.
+
+> Prefer a window with status text? Use **`Start OptiShade.bat`** instead.
+
+---
+
+### 5. Enhance your screen
+
+1. In the app, open the **Viewport** tab  
+2. Click **Enhance this screen**  
+3. Move the sliders — your real desktop updates live  
+
+**Tips**
+
+- **All screens (same preset)** — enhances every monitor at once with one look  
+- **Cycle screens (per-preset)** — one overlay; each monitor can keep its own profile  
+- **Ctrl + Alt + E** — toggle enhancement on/off without leaving a game  
+
+---
+
+### If something goes wrong
+
+| Problem | Fix |
+|---------|-----|
+| `npm` is not recognized | Install Node.js, then **close and reopen** PowerShell |
+| Build fails | Install the C++ workload in Visual Studio, then run `native-windows\build.bat` again |
+| “Engine not built yet” in the UI | Run `native-windows\build.bat` once |
+| App window never opens | Run `Start OptiShade.bat` (not the `.vbs`) and read the messages |
 
 ---
 
