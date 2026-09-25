@@ -25,6 +25,8 @@ namespace DesktopOverlay {
         RegisterAction(HotkeyAction::ResetEffects,      flags, 'R');        // Ctrl + Alt + R
         RegisterAction(HotkeyAction::QuitApplication,   flags, 'Q');        // Ctrl + Alt + Q (Graceful quit)
         RegisterAction(HotkeyAction::EmergencyDisable,  flags, VK_ESCAPE);  // Ctrl + Alt + Esc
+        RegisterAction(HotkeyAction::NextMonitor,       flags, 'M');        // Ctrl + Alt + M
+        RegisterAction(HotkeyAction::PrevMonitor,       flags | MOD_SHIFT, 'M'); // Ctrl + Alt + Shift + M
 
         return true;
     }

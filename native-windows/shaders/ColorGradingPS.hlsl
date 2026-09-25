@@ -11,6 +11,14 @@ float4 main(VS_Output input) : SV_TARGET
     float4 srcColor = g_SourceTexture.Sample(g_LinearSampler, uv);
     float3 color = srcColor.rgb;
 
+    // HDR/Advanced Color desktops hand us linear-light scRGB. Everything
+    // below (and the 8-bit sRGB back buffer this eventually lands in)
+    // assumes gamma-encoded input, so convert once, up front.
+    if (g_SourceIsLinear != 0)
+    {
+        color = LinearToSRGB(color);
+    }
+
     if (abs(g_Exposure) > 0.001)
     {
         color *= exp2(g_Exposure);

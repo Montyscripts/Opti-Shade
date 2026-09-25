@@ -14,14 +14,16 @@ namespace DesktopOverlay {
         Shutdown();
     }
 
-    bool CaptureManager::Initialize(ID3D11Device* device, ID3D11DeviceContext* context, uint32_t monitorIndex) {
+    bool CaptureManager::Initialize(ID3D11Device* device, ID3D11DeviceContext* context,
+                                    uint32_t adapterIndex, uint32_t outputIndex) {
         if (!device || !context) return false;
 
         m_Device = device;
         m_Context = context;
-        m_MonitorIndex = monitorIndex;
+        m_AdapterIndex = adapterIndex;
+        m_OutputIndex = outputIndex;
 
-        return InitDesktopDuplication(monitorIndex);
+        return InitDesktopDuplication(adapterIndex, outputIndex);
     }
 
     void CaptureManager::Shutdown() {
@@ -32,9 +34,46 @@ namespace DesktopOverlay {
         m_Context.Reset();
     }
 
-    bool CaptureManager::InitDesktopDuplication(uint32_t monitorIndex) {
+    bool CaptureManager::EnsureSharedTexture(uint32_t width, uint32_t height, DXGI_FORMAT format) {
+        if (!m_Device || width == 0 || height == 0) return false;
+
+        if (m_SharedGpuTexture) {
+            D3D11_TEXTURE2D_DESC existing = {};
+            m_SharedGpuTexture->GetDesc(&existing);
+            if (existing.Width == width && existing.Height == height && existing.Format == format) {
+                m_Width = width;
+                m_Height = height;
+                m_Format = format;
+                return true;
+            }
+            m_SharedGpuTexture.Reset();
+        }
+
+        D3D11_TEXTURE2D_DESC texDesc = {};
+        texDesc.Width = width;
+        texDesc.Height = height;
+        texDesc.MipLevels = 1;
+        texDesc.ArraySize = 1;
+        texDesc.Format = format;
+        texDesc.SampleDesc.Count = 1;
+        texDesc.Usage = D3D11_USAGE_DEFAULT;
+        texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        texDesc.CPUAccessFlags = 0;
+
+        HRESULT hr = m_Device->CreateTexture2D(&texDesc, nullptr, &m_SharedGpuTexture);
+        if (FAILED(hr)) return false;
+
+        m_Width = width;
+        m_Height = height;
+        m_Format = format;
+        return true;
+    }
+
+    bool CaptureManager::InitDesktopDuplication(uint32_t adapterIndex, uint32_t outputIndex) {
         ResetDuplication();
         m_HasDeliveredFrame = false;
+        m_AdapterIndex = adapterIndex;
+        m_OutputIndex = outputIndex;
 
         if (!m_Device) return false;
 
@@ -42,75 +81,141 @@ namespace DesktopOverlay {
         HRESULT hr = m_Device.As(&dxgiDevice);
         if (FAILED(hr)) return false;
 
-        ComPtr<IDXGIAdapter> dxgiAdapter;
-        hr = dxgiDevice->GetAdapter(&dxgiAdapter);
+        ComPtr<IDXGIAdapter> deviceAdapter;
+        hr = dxgiDevice->GetAdapter(&deviceAdapter);
         if (FAILED(hr)) return false;
 
-        ComPtr<IDXGIOutput> dxgiOutput;
-        hr = dxgiAdapter->EnumOutputs(monitorIndex, &dxgiOutput);
-        if (FAILED(hr)) return false;
-
-        ComPtr<IDXGIOutput1> dxgiOutput1;
-        hr = dxgiOutput.As(&dxgiOutput1);
-        if (FAILED(hr)) return false;
-
-        DXGI_OUTPUT_DESC outDesc;
-        dxgiOutput->GetDesc(&outDesc);
-        m_Width = outDesc.DesktopCoordinates.right - outDesc.DesktopCoordinates.left;
-        m_Height = outDesc.DesktopCoordinates.bottom - outDesc.DesktopCoordinates.top;
-
-        // Query HDR support on DXGIOutput6 if available
-        m_IsHdr = false;
-        m_Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-
-        ComPtr<IDXGIOutput6> dxgiOutput6;
-        if (SUCCEEDED(dxgiOutput.As(&dxgiOutput6))) {
-            DXGI_OUTPUT_DESC1 desc1;
-            if (SUCCEEDED(dxgiOutput6->GetDesc1(&desc1))) {
-                m_IsHdr = (desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
-                           desc1.BitsPerColor > 8);
-                if (m_IsHdr) {
-                    m_Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-                }
+        ComPtr<IDXGIFactory1> factory;
+        {
+            ComPtr<IDXGIFactory1> parentFactory;
+            if (SUCCEEDED(deviceAdapter->GetParent(IID_PPV_ARGS(&parentFactory)))) {
+                factory = parentFactory;
+            } else if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+                return false;
             }
         }
 
-        // Duplicate output
-        hr = dxgiOutput1->DuplicateOutput(m_Device.Get(), &m_DeskDupl);
-        if (FAILED(hr)) {
-            // Fails while the secure desktop (UAC) is up, or if another process
-            // already holds a duplication on this output. AcquireFrame() retries.
-            return false;
+        ComPtr<IDXGIAdapter1> targetAdapter1;
+        if (FAILED(factory->EnumAdapters1(adapterIndex, &targetAdapter1)) || !targetAdapter1) {
+            targetAdapter1.Reset();
+            deviceAdapter.As(&targetAdapter1);
+            if (!targetAdapter1) return false;
         }
 
-        // Match the duplication surface format exactly, otherwise CopyResource
-        // silently does nothing.
+        ComPtr<IDXGIOutput> dxgiOutput;
+        hr = targetAdapter1->EnumOutputs(outputIndex, &dxgiOutput);
+        if (FAILED(hr) || !dxgiOutput) {
+            if (targetAdapter1.Get() != deviceAdapter.Get()) {
+                ComPtr<IDXGIAdapter1> deviceAdapter1;
+                deviceAdapter.As(&deviceAdapter1);
+                if (deviceAdapter1) {
+                    dxgiOutput.Reset();
+                    hr = deviceAdapter1->EnumOutputs(outputIndex, &dxgiOutput);
+                }
+            }
+            if (FAILED(hr) || !dxgiOutput) return false;
+        }
+
+        DXGI_OUTPUT_DESC outDesc = {};
+        dxgiOutput->GetDesc(&outDesc);
+
+        // Virtual-desktop size — correct for portrait / rotated monitors
+        // (e.g. 1080x1920). The overlay window MUST use these dimensions.
+        m_DesktopWidth = static_cast<uint32_t>(outDesc.DesktopCoordinates.right - outDesc.DesktopCoordinates.left);
+        m_DesktopHeight = static_cast<uint32_t>(outDesc.DesktopCoordinates.bottom - outDesc.DesktopCoordinates.top);
+        m_Rotation = outDesc.Rotation;
+
+        m_IsHdr = false;
+        m_Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+
+        auto tryDuplicate = [&](IDXGIOutput* output) -> HRESULT {
+            if (!output) return E_POINTER;
+            ComPtr<IDXGIOutput5> output5;
+            if (SUCCEEDED(output->QueryInterface(IID_PPV_ARGS(&output5)))) {
+                const DXGI_FORMAT supported[] = { DXGI_FORMAT_B8G8R8A8_UNORM };
+                ComPtr<IDXGIOutputDuplication> dupl;
+                HRESULT dhr = output5->DuplicateOutput1(
+                    m_Device.Get(),
+                    0,
+                    ARRAYSIZE(supported),
+                    supported,
+                    &dupl);
+                if (SUCCEEDED(dhr) && dupl) {
+                    m_DeskDupl = dupl;
+                    return S_OK;
+                }
+            }
+            ComPtr<IDXGIOutput1> output1;
+            HRESULT dhr = output->QueryInterface(IID_PPV_ARGS(&output1));
+            if (FAILED(dhr) || !output1) return dhr;
+            return output1->DuplicateOutput(m_Device.Get(), &m_DeskDupl);
+        };
+
+        hr = tryDuplicate(dxgiOutput.Get());
+        if (FAILED(hr)) {
+            m_DeskDupl.Reset();
+
+            ComPtr<IDXGIAdapter1> deviceAdapter1;
+            deviceAdapter.As(&deviceAdapter1);
+            if (!deviceAdapter1) return false;
+
+            const RECT want = outDesc.DesktopCoordinates;
+            bool found = false;
+            for (UINT i = 0; ; ++i) {
+                ComPtr<IDXGIOutput> cand;
+                if (deviceAdapter1->EnumOutputs(i, &cand) == DXGI_ERROR_NOT_FOUND) break;
+                if (!cand) break;
+
+                DXGI_OUTPUT_DESC candDesc = {};
+                if (FAILED(cand->GetDesc(&candDesc))) continue;
+                if (!candDesc.AttachedToDesktop) continue;
+
+                if (candDesc.DesktopCoordinates.left   == want.left &&
+                    candDesc.DesktopCoordinates.top    == want.top &&
+                    candDesc.DesktopCoordinates.right  == want.right &&
+                    candDesc.DesktopCoordinates.bottom == want.bottom) {
+                    hr = tryDuplicate(cand.Get());
+                    if (SUCCEEDED(hr)) {
+                        dxgiOutput = cand;
+                        outDesc = candDesc;
+                        m_DesktopWidth = static_cast<uint32_t>(candDesc.DesktopCoordinates.right - candDesc.DesktopCoordinates.left);
+                        m_DesktopHeight = static_cast<uint32_t>(candDesc.DesktopCoordinates.bottom - candDesc.DesktopCoordinates.top);
+                        m_Rotation = candDesc.Rotation;
+                        found = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!found) return false;
+        }
+
         DXGI_OUTDUPL_DESC duplDesc = {};
         m_DeskDupl->GetDesc(&duplDesc);
-        if (duplDesc.ModeDesc.Format != DXGI_FORMAT_UNKNOWN) {
-            m_Format = duplDesc.ModeDesc.Format;
+        m_Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        if (duplDesc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED &&
+            duplDesc.Rotation != DXGI_MODE_ROTATION_IDENTITY) {
+            m_Rotation = duplDesc.Rotation;
         }
+
+        // Prefer DesktopCoordinates for the initial texture size. ModeDesc on a
+        // portrait monitor often reports the unrotated panel (1920x1080) which
+        // would make CopyResource fail against a frame that is actually
+        // 1080x1920, or would resize the overlay window into a landscape box
+        // that does not cover the portrait screen (black monitor).
+        uint32_t texW = m_DesktopWidth;
+        uint32_t texH = m_DesktopHeight;
         if (duplDesc.ModeDesc.Width > 0 && duplDesc.ModeDesc.Height > 0) {
-            m_Width = duplDesc.ModeDesc.Width;
-            m_Height = duplDesc.ModeDesc.Height;
+            // Only trust ModeDesc when it matches desktop aspect (same orientation).
+            const bool modePortrait = duplDesc.ModeDesc.Height > duplDesc.ModeDesc.Width;
+            const bool deskPortrait = m_DesktopHeight > m_DesktopWidth;
+            if (modePortrait == deskPortrait) {
+                texW = duplDesc.ModeDesc.Width;
+                texH = duplDesc.ModeDesc.Height;
+            }
         }
 
-        // Persistent internal GPU texture so nothing is recreated per frame
-        m_SharedGpuTexture.Reset();
-
-        D3D11_TEXTURE2D_DESC texDesc = {};
-        texDesc.Width = m_Width;
-        texDesc.Height = m_Height;
-        texDesc.MipLevels = 1;
-        texDesc.ArraySize = 1;
-        texDesc.Format = m_Format;
-        texDesc.SampleDesc.Count = 1;
-        texDesc.Usage = D3D11_USAGE_DEFAULT;
-        texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        texDesc.CPUAccessFlags = 0;
-
-        hr = m_Device->CreateTexture2D(&texDesc, nullptr, &m_SharedGpuTexture);
-        return SUCCEEDED(hr);
+        return EnsureSharedTexture(texW, texH, m_Format);
     }
 
     void CaptureManager::ResetDuplication() {
@@ -122,13 +227,11 @@ namespace DesktopOverlay {
     bool CaptureManager::AcquireFrame(ID3D11Texture2D** ppOutTexture, uint32_t timeoutMs) {
         if (!ppOutTexture) return false;
 
-        // Duplication not currently available (UAC prompt, display change,
-        // another capture app): retry twice a second without spinning.
         if (!m_DeskDupl) {
             const unsigned long long now = GetTickCount64();
             if (now < m_NextRetryTick) return false;
             m_NextRetryTick = now + 500;
-            if (!InitDesktopDuplication(m_MonitorIndex)) return false;
+            if (!InitDesktopDuplication(m_AdapterIndex, m_OutputIndex)) return false;
         }
 
         ReleaseFrame();
@@ -138,13 +241,10 @@ namespace DesktopOverlay {
         HRESULT hr = m_DeskDupl->AcquireNextFrame(timeoutMs, &frameInfo, &desktopResource);
 
         if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
-            // Screen is idle. Report "no new frame" so the caller can skip the
-            // whole render/present path instead of burning GPU on a static image.
             return false;
         }
 
         if (hr == DXGI_ERROR_ACCESS_LOST) {
-            // Resolution change, GPU mode switch or UAC transition: rebuild.
             ResetDuplication();
             m_NextRetryTick = GetTickCount64() + 200;
             return false;
@@ -156,25 +256,56 @@ namespace DesktopOverlay {
 
         m_FrameAcquired = true;
 
-        // LastPresentTime == 0 means only the mouse pointer moved. The desktop
-        // image itself is unchanged, so there is nothing to re-process.
         if (m_HasDeliveredFrame && frameInfo.LastPresentTime.QuadPart == 0) {
             ReleaseFrame();
             return false;
         }
 
         hr = desktopResource.As(&m_AcquiredDesktopImage);
-        if (FAILED(hr)) {
+        if (FAILED(hr) || !m_AcquiredDesktopImage) {
             ReleaseFrame();
             return false;
         }
 
-        if (!m_SharedGpuTexture) {
+        // Ground truth: size the staging texture from the *actual* acquired
+        // frame. On rotated monitors ModeDesc and DesktopCoordinates can
+        // disagree; CopyResource requires an exact size match or the texture
+        // stays black.
+        D3D11_TEXTURE2D_DESC srcDesc = {};
+        m_AcquiredDesktopImage->GetDesc(&srcDesc);
+        if (srcDesc.Width == 0 || srcDesc.Height == 0) {
             ReleaseFrame();
             return false;
         }
 
-        // Fast GPU-to-GPU copy into our persistent texture (no CPU roundtrip)
+        DXGI_FORMAT copyFormat = m_Format;
+        if (srcDesc.Format != DXGI_FORMAT_UNKNOWN) {
+            // Prefer the source format for CopyResource; fall back to BGRA8
+            // only when we cannot create an SRV of that format later.
+            copyFormat = srcDesc.Format;
+        }
+
+        if (!EnsureSharedTexture(srcDesc.Width, srcDesc.Height, copyFormat)) {
+            // Last resort: try BGRA8 if the source format was exotic
+            if (copyFormat != DXGI_FORMAT_B8G8R8A8_UNORM) {
+                if (!EnsureSharedTexture(srcDesc.Width, srcDesc.Height, DXGI_FORMAT_B8G8R8A8_UNORM)) {
+                    ReleaseFrame();
+                    return false;
+                }
+            } else {
+                ReleaseFrame();
+                return false;
+            }
+        }
+
+        // CopyResource requires identical dimensions and compatible formats.
+        D3D11_TEXTURE2D_DESC dstDesc = {};
+        m_SharedGpuTexture->GetDesc(&dstDesc);
+        if (dstDesc.Width != srcDesc.Width || dstDesc.Height != srcDesc.Height) {
+            ReleaseFrame();
+            return false;
+        }
+
         m_Context->CopyResource(m_SharedGpuTexture.Get(), m_AcquiredDesktopImage.Get());
 
         *ppOutTexture = m_SharedGpuTexture.Get();
@@ -192,9 +323,10 @@ namespace DesktopOverlay {
         }
     }
 
-    bool CaptureManager::SetTargetMonitor(uint32_t monitorIndex) {
-        m_MonitorIndex = monitorIndex;
-        return InitDesktopDuplication(monitorIndex);
+    bool CaptureManager::SetTargetMonitor(uint32_t adapterIndex, uint32_t outputIndex) {
+        m_AdapterIndex = adapterIndex;
+        m_OutputIndex = outputIndex;
+        return InitDesktopDuplication(adapterIndex, outputIndex);
     }
 
     bool CaptureManager::SetTargetWindow(HWND hwnd) {

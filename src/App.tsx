@@ -358,6 +358,9 @@ export default function App() {
                   params={params}
                   processingMode={processingMode}
                   enhancementEnabled={enhancementEnabled}
+                  profiles={profiles}
+                  activeProfileId={activeProfileId}
+                  onSelectProfile={handleSelectProfile}
                   onNotify={showToast}
                 />
               )}

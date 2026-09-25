@@ -27,9 +27,11 @@ namespace DesktopOverlay {
             return out;
         }
 
-        // Enumerate outputs exactly the way CaptureManager does (adapter 0 ->
-        // EnumOutputs), so a monitor index chosen in the UI always refers to the
-        // same physical screen the duplication API will hand us.
+        // Enumerate every output on every adapter. The flat index in the
+        // returned vector is what the UI and --monitor flag use. Each entry
+        // also stores the DXGI (adapterIndex, outputIndex) pair so capture can
+        // open the correct output even when the primary display is not output
+        // 0, or lives on a secondary GPU.
         std::vector<MonitorDesc> EnumerateDxgiOutputs() {
             std::vector<MonitorDesc> result;
 
@@ -38,28 +40,32 @@ namespace DesktopOverlay {
                 return result;
             }
 
-            Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-            if (FAILED(factory->EnumAdapters1(0, &adapter))) {
-                return result;
-            }
+            for (UINT a = 0; ; ++a) {
+                Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+                if (factory->EnumAdapters1(a, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+                if (!adapter) break;
 
-            for (UINT i = 0; ; ++i) {
-                Microsoft::WRL::ComPtr<IDXGIOutput> output;
-                if (adapter->EnumOutputs(i, &output) == DXGI_ERROR_NOT_FOUND) break;
-                if (!output) break;
+                for (UINT i = 0; ; ++i) {
+                    Microsoft::WRL::ComPtr<IDXGIOutput> output;
+                    if (adapter->EnumOutputs(i, &output) == DXGI_ERROR_NOT_FOUND) break;
+                    if (!output) break;
 
-                DXGI_OUTPUT_DESC desc = {};
-                if (FAILED(output->GetDesc(&desc))) continue;
-                if (!desc.AttachedToDesktop) continue;
+                    DXGI_OUTPUT_DESC desc = {};
+                    if (FAILED(output->GetDesc(&desc))) continue;
+                    if (!desc.AttachedToDesktop) continue;
 
-                MonitorDesc m;
-                m.x = desc.DesktopCoordinates.left;
-                m.y = desc.DesktopCoordinates.top;
-                m.width = static_cast<uint32_t>(desc.DesktopCoordinates.right - desc.DesktopCoordinates.left);
-                m.height = static_cast<uint32_t>(desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top);
-                m.isPrimary = (desc.DesktopCoordinates.left == 0 && desc.DesktopCoordinates.top == 0);
-                m.deviceName = desc.DeviceName;
-                result.push_back(m);
+                    MonitorDesc m;
+                    m.x = desc.DesktopCoordinates.left;
+                    m.y = desc.DesktopCoordinates.top;
+                    m.width = static_cast<uint32_t>(desc.DesktopCoordinates.right - desc.DesktopCoordinates.left);
+                    m.height = static_cast<uint32_t>(desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top);
+                    // Primary is always at the origin of the virtual desktop.
+                    m.isPrimary = (desc.DesktopCoordinates.left == 0 && desc.DesktopCoordinates.top == 0);
+                    m.adapterIndex = a;
+                    m.outputIndex = i;
+                    m.deviceName = desc.DeviceName;
+                    result.push_back(m);
+                }
             }
 
             return result;
@@ -122,6 +128,8 @@ namespace DesktopOverlay {
                     m.width = static_cast<uint32_t>(mi.rcMonitor.right - mi.rcMonitor.left);
                     m.height = static_cast<uint32_t>(mi.rcMonitor.bottom - mi.rcMonitor.top);
                     m.isPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                    m.adapterIndex = 0;
+                    m.outputIndex = static_cast<uint32_t>(list->size());
                     m.deviceName = mi.szDevice;
                     list->push_back(m);
                 }
@@ -168,8 +176,17 @@ namespace DesktopOverlay {
         }
 
         // ---- Capture (DXGI Desktop Duplication) ---------------------------
-        if (!m_Capture.Initialize(m_Renderer.GetDevice(), m_Renderer.GetContext(), m_TargetMonitorIndex)) {
-            // Retried automatically on the next enable / monitor switch
+        {
+            const MonitorDesc& targetMon = m_Monitors.empty()
+                ? MonitorDesc{}
+                : m_Monitors[m_TargetMonitorIndex];
+            if (!m_Capture.Initialize(
+                    m_Renderer.GetDevice(),
+                    m_Renderer.GetContext(),
+                    targetMon.adapterIndex,
+                    targetMon.outputIndex)) {
+                // Retried automatically on the next enable / monitor switch
+            }
         }
 
         // ---- Shader pipeline ----------------------------------------------
@@ -241,6 +258,12 @@ namespace DesktopOverlay {
         case HotkeyAction::QuitApplication:
             m_IsRunning = false;
             break;
+        case HotkeyAction::NextMonitor:
+            NextMonitor();
+            break;
+        case HotkeyAction::PrevMonitor:
+            PrevMonitor();
+            break;
         }
         PublishStatus(true);
     }
@@ -270,6 +293,19 @@ namespace DesktopOverlay {
     void App::ResetEffects() { m_Profiles.SetActiveIndex(0); }
     void App::SetProcessingMode(ProcessingMode mode) { m_Mode = mode; }
 
+    void App::NextMonitor() {
+        if (m_Monitors.size() < 2) return;
+        const uint32_t next = (m_TargetMonitorIndex + 1) % static_cast<uint32_t>(m_Monitors.size());
+        SetTargetMonitor(next);
+    }
+
+    void App::PrevMonitor() {
+        if (m_Monitors.size() < 2) return;
+        const uint32_t prev = (m_TargetMonitorIndex + static_cast<uint32_t>(m_Monitors.size()) - 1)
+                              % static_cast<uint32_t>(m_Monitors.size());
+        SetTargetMonitor(prev);
+    }
+
     bool App::SetTargetMonitor(uint32_t monitorIndex) {
         if (m_Monitors.empty()) return false;
         if (monitorIndex >= m_Monitors.size()) return false;
@@ -278,7 +314,9 @@ namespace DesktopOverlay {
         m_TargetMonitorIndex = monitorIndex;
         const MonitorDesc& m = m_Monitors[monitorIndex];
 
-        // Hide while we move so no stale pixels from the old screen are shown
+        // Hide only for the brief moment we re-arm capture on the new output.
+        // We immediately try to acquire + present a first frame so the user
+        // does not see a long black / unenhanced flash between screens.
         m_Overlay.Show(false);
         m_FirstFramePresented = false;
 
@@ -287,9 +325,52 @@ namespace DesktopOverlay {
         m_Width = m.width;
         m_Height = m.height;
 
+        m_Capture.SetTargetMonitor(m.adapterIndex, m.outputIndex);
+
+        if (m_Capture.GetDesktopWidth() > 0 && m_Capture.GetDesktopHeight() > 0) {
+            m_Width = m_Capture.GetDesktopWidth();
+            m_Height = m_Capture.GetDesktopHeight();
+        }
+
         m_Overlay.SetGeometry(m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height));
         m_Renderer.ResizeBuffers(m_Width, m_Height);
-        m_Capture.SetTargetMonitor(monitorIndex);
+
+        // Eager first frame on the new monitor (up to ~400ms) to kill flicker.
+        if (m_EnhancementActive) {
+            ID3D11Texture2D* capturedTexture = nullptr;
+            if (m_Capture.AcquireFrame(&capturedTexture, 400) && capturedTexture) {
+                ComPtr<ID3D11ShaderResourceView> capturedSRV;
+                D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+                srvDesc.Format = m_Capture.GetFormat();
+                srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                srvDesc.Texture2D.MipLevels = 1;
+                HRESULT hr = m_Renderer.GetDevice()->CreateShaderResourceView(
+                    capturedTexture, &srvDesc, &capturedSRV);
+                capturedTexture->Release();
+                if (SUCCEEDED(hr) && capturedSRV) {
+                    m_Overlay.Show(true);
+                    m_Renderer.BeginFrame();
+                    m_Pipeline.Execute(
+                        capturedSRV.Get(),
+                        m_Renderer.GetBackBufferRTV(),
+                        m_Renderer.GetPingRTV(),
+                        m_Renderer.GetPingSRV(),
+                        m_Renderer.GetPongRTV(),
+                        m_Renderer.GetPongSRV(),
+                        CurrentSettings(),
+                        m_Mode,
+                        m_Width,
+                        m_Height,
+                        m_Capture.GetWidth(),
+                        m_Capture.GetHeight(),
+                        static_cast<uint32_t>(m_Capture.GetRotation())
+                    );
+                    m_Renderer.EndFrame(false);
+                    m_Renderer.EndFrame(false);
+                    m_FirstFramePresented = true;
+                }
+            }
+        }
 
         return true;
     }
@@ -358,15 +439,33 @@ namespace DesktopOverlay {
 
         // Give the very first frame more time so the overlay appears promptly
         // even on a completely static desktop.
-        const uint32_t timeoutMs = m_FirstFramePresented ? 12 : 120;
+        const uint32_t timeoutMs = m_FirstFramePresented ? 12 : 250;
 
         ID3D11Texture2D* capturedTexture = nullptr;
         if (!m_Capture.AcquireFrame(&capturedTexture, timeoutMs)) {
             // Nothing changed on screen. The last presented frame is still on
             // display, so there is nothing to redraw: this is what keeps GPU
             // usage near zero on a static desktop.
+            //
+            // If we have been trying to get the *first* frame for too long,
+            // keep the overlay hidden so the user never sees a black surface.
             m_Profiler.EndFrame();
             return;
+        }
+
+        // Overlay window size must stay on the virtual-desktop rectangle
+        // (DesktopCoordinates). On a portrait 1080x1920 monitor, DXGI ModeDesc
+        // often reports the unrotated 1920x1080 panel size — using that for the
+        // window left a landscape box that did not cover the portrait screen
+        // (black third monitor). Keep geometry from the monitor list; only
+        // resize the swap-chain if it drifted from the desktop size.
+        const uint32_t deskW = m_Capture.GetDesktopWidth()  ? m_Capture.GetDesktopWidth()  : m_Width;
+        const uint32_t deskH = m_Capture.GetDesktopHeight() ? m_Capture.GetDesktopHeight() : m_Height;
+        if (deskW > 0 && deskH > 0 && (deskW != m_Width || deskH != m_Height)) {
+            m_Width = deskW;
+            m_Height = deskH;
+            m_Overlay.SetGeometry(m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height));
+            m_Renderer.ResizeBuffers(m_Width, m_Height);
         }
 
         ComPtr<ID3D11ShaderResourceView> capturedSRV;
@@ -378,40 +477,57 @@ namespace DesktopOverlay {
         HRESULT hr = m_Renderer.GetDevice()->CreateShaderResourceView(capturedTexture, &srvDesc, &capturedSRV);
         capturedTexture->Release(); // balance AddRef from AcquireFrame
 
-        if (SUCCEEDED(hr)) {
-            m_Renderer.BeginFrame();
+        if (FAILED(hr) || !capturedSRV) {
+            m_Profiler.EndFrame();
+            return;
+        }
 
-            m_Pipeline.Execute(
-                capturedSRV.Get(),
-                m_Renderer.GetBackBufferRTV(),
-                m_Renderer.GetPingRTV(),
-                m_Renderer.GetPingSRV(),
-                m_Renderer.GetPongRTV(),
-                m_Renderer.GetPongSRV(),
-                CurrentSettings(),
-                m_Mode,
-                m_Width,
-                m_Height
-            );
+        // CRITICAL: the overlay must be visible BEFORE Present on the first
+        // frame. Presenting into a hidden layered window and then showing it
+        // leaves a black surface on many drivers/monitors until the next
+        // desktop change triggers another Present — which may never come on a
+        // static desktop. Show first, then draw + present.
+        if (!m_FirstFramePresented) {
+            m_Overlay.Show(true);
+        }
 
+        m_Renderer.BeginFrame();
+
+        m_Pipeline.Execute(
+            capturedSRV.Get(),
+            m_Renderer.GetBackBufferRTV(),
+            m_Renderer.GetPingRTV(),
+            m_Renderer.GetPingSRV(),
+            m_Renderer.GetPongRTV(),
+            m_Renderer.GetPongSRV(),
+            CurrentSettings(),
+            m_Mode,
+            m_Width,
+            m_Height,
+            m_Capture.GetWidth(),
+            m_Capture.GetHeight(),
+            static_cast<uint32_t>(m_Capture.GetRotation())
+        );
+
+        m_Renderer.EndFrame(false);
+
+        if (!m_FirstFramePresented) {
+            // Second present while visible forces DWM to compose the layered
+            // window content on picky multi-monitor / mixed-refresh setups.
             m_Renderer.EndFrame(false);
+            m_FirstFramePresented = true;
+        }
 
-            if (!m_FirstFramePresented) {
-                m_FirstFramePresented = true;
-                m_Overlay.Show(true);
-            }
-
-            // ---- FPS window ----
-            ++m_FramesInWindow;
-            LARGE_INTEGER nowQpc;
-            QueryPerformanceCounter(&nowQpc);
-            const double elapsed = static_cast<double>(nowQpc.QuadPart - m_FpsWindowStart.QuadPart) /
-                                   static_cast<double>(m_QpcFrequency.QuadPart);
-            if (elapsed >= 0.5) {
-                m_MeasuredFps = static_cast<float>(m_FramesInWindow / elapsed);
-                m_FramesInWindow = 0;
-                m_FpsWindowStart = nowQpc;
-            }
+        // ---- FPS window ----
+        ++m_FramesInWindow;
+        LARGE_INTEGER nowQpc;
+        QueryPerformanceCounter(&nowQpc);
+        const double elapsed = static_cast<double>(nowQpc.QuadPart - m_FpsWindowStart.QuadPart) /
+                               static_cast<double>(m_QpcFrequency.QuadPart);
+        if (elapsed >= 0.5) {
+            m_MeasuredFps = static_cast<float>(m_FramesInWindow / elapsed);
+            m_FramesInWindow = 0;
+            m_FpsWindowStart = nowQpc;
         }
 
         m_Profiler.EndFrame();

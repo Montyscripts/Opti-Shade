@@ -131,9 +131,15 @@ namespace DesktopOverlay {
                 m_LastKnownForeground = currentForeground;
             }
 
+            // Re-assert layered + affinity every time we become visible.
+            // Some driver / DWM transitions drop these and the window either
+            // goes fully black or starts capturing itself.
+            SetLayeredWindowAttributes(m_Hwnd, 0, 255, LWA_ALPHA);
+            SetWindowDisplayAffinity(m_Hwnd, WDA_EXCLUDEFROMCAPTURE);
+
             ShowWindow(m_Hwnd, SW_SHOWNOACTIVATE);
             SetWindowPos(m_Hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
 
             // Defensive re-assertion: on some systems, the first time a
             // topmost window is shown it can still grab foreground briefly
@@ -166,9 +172,15 @@ namespace DesktopOverlay {
     }
 
     void OverlayWindow::SetGeometry(int x, int y, int width, int height) {
-        if (m_Hwnd) {
-            SetWindowPos(m_Hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
-        }
+        if (!m_Hwnd) return;
+        // Refuse zero/negative sizes — those produce a black, unusable surface
+        // that can still sit topmost over a monitor.
+        if (width < 1) width = 1;
+        if (height < 1) height = 1;
+        SetWindowPos(m_Hwnd, HWND_TOPMOST, x, y, width, height,
+                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        // Keep layered alpha valid after a move/resize on multi-monitor setups.
+        SetLayeredWindowAttributes(m_Hwnd, 0, 255, LWA_ALPHA);
     }
 
     LRESULT CALLBACK OverlayWindow::WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {

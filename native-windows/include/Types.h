@@ -59,6 +59,14 @@ namespace DesktopOverlay {
         float vignetteIntensity; // 0.0 to 1.0
         float filmGrainIntensity;// 0.0 to 1.0
         XMFLOAT2 resolution;     // (width, height)
+
+        uint32_t sourceIsLinear; // 1 if the captured frame is linear-light scRGB
+                                  // (HDR/Advanced Color desktop, R16G16B16A16_FLOAT),
+                                  // requiring an OETF pass before it can be written
+                                  // into the 8-bit sRGB pipeline. 0 for normal SDR.
+        float    padding0;
+        float    padding1;
+        float    padding2;       // pad struct to 96 bytes (6 x 16-byte registers)
     };
 
     // 16-byte aligned constant buffer for AdaptiveSharpenPS.hlsl

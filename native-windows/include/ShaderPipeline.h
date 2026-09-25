@@ -24,7 +24,11 @@ namespace DesktopOverlay {
         // Load 3D LUT texture from raw RGB data
         bool Upload3DLut(const float* lutData, uint32_t size);
 
-        // Execute optimized shader graph
+        // Execute optimized shader graph.
+        // sourceWidth/Height = capture texture size; dest width/height = backbuffer
+        // (desktop) size. rotation is DXGI_MODE_ROTATION; when the capture is
+        // unrotated landscape and the monitor is portrait, UVs are rotated so
+        // the image is not stretched sideways.
         void Execute(
             ID3D11ShaderResourceView* sourceSRV,
             ID3D11RenderTargetView*   backBufferRTV,
@@ -35,7 +39,10 @@ namespace DesktopOverlay {
             const EffectSettings&     settings,
             ProcessingMode            mode,
             uint32_t width,
-            uint32_t height
+            uint32_t height,
+            uint32_t sourceWidth = 0,
+            uint32_t sourceHeight = 0,
+            uint32_t rotation = 0   // DXGI_MODE_ROTATION value
         );
 
     private:
@@ -59,6 +66,7 @@ namespace DesktopOverlay {
         ComPtr<ID3D11Buffer> m_CBColorEnhance;
         ComPtr<ID3D11Buffer> m_CBSharpen;
         ComPtr<ID3D11Buffer> m_CBClarity;
+        ComPtr<ID3D11Buffer> m_CBFrame;  // rotation / source size for VS
 
         // Samplers
         ComPtr<ID3D11SamplerState> m_LinearSampler;

@@ -20,13 +20,18 @@
 
 namespace DesktopOverlay {
 
-    // One entry per DXGI output (same index space the capture subsystem uses)
+    // One entry per DXGI output. Index in this vector is the monitor index the
+    // UI and --monitor flag use. adapterIndex/outputIndex locate the output on
+    // its owning GPU so CaptureManager can DuplicateOutput correctly even when
+    // the primary display is not DXGI output 0 (or lives on a different adapter).
     struct MonitorDesc {
         int      x = 0;
         int      y = 0;
         uint32_t width = 0;
         uint32_t height = 0;
         bool     isPrimary = false;
+        uint32_t adapterIndex = 0;  // IDXGIFactory::EnumAdapters1 index
+        uint32_t outputIndex = 0;   // IDXGIAdapter::EnumOutputs index on that adapter
         std::wstring deviceName;
     };
 
@@ -47,6 +52,8 @@ namespace DesktopOverlay {
         void ResetEffects();
         void SetProcessingMode(ProcessingMode mode);
         bool SetTargetMonitor(uint32_t monitorIndex);
+        void NextMonitor();
+        void PrevMonitor();
 
     private:
         void ProcessFrame();

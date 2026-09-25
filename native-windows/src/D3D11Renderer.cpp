@@ -48,9 +48,14 @@ namespace DesktopOverlay {
         };
 
         UINT createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-#if defined(_DEBUG)
+        // Always try the debug/validation layer first, not just in _DEBUG
+        // builds: build.bat only ever produces a Release binary, so the old
+        // #if defined(_DEBUG) guard meant this path was never reachable and
+        // every D3D11 validation warning/error was silently lost. If the
+        // "Graphics Tools" optional Windows feature isn't installed this
+        // just fails and falls through to the plain device below, so it's
+        // free to leave on.
         createFlags |= D3D11_CREATE_DEVICE_DEBUG;
-#endif
 
         ComPtr<ID3D11Device> baseDevice;
         ComPtr<ID3D11DeviceContext> baseContext;

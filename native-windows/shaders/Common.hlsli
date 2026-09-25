@@ -31,6 +31,11 @@ cbuffer CB_ColorEnhance : register(b0)
     float g_VignetteIntensity;
     float g_FilmGrainIntensity;
     float2 g_Resolution;
+
+    uint  g_SourceIsLinear; // 1 when the captured frame is linear-light scRGB
+                             // (HDR/Advanced Color desktop) and needs an OETF
+                             // pass before it matches the 8-bit sRGB pipeline.
+    float3 g_PaddingColorEnhance;
 };
 
 cbuffer CB_Sharpen : register(b1)
@@ -81,6 +86,18 @@ float3 HSVtoRGB(float3 c)
     float4 K = float4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
     float3 p = abs(frac(c.xxx + K.xyz) * 6.0 - K.www);
     return c.z * lerp(K.xxx, saturate(p - K.xxx), c.y);
+}
+
+// Converts linear-light scRGB (as delivered by Desktop Duplication when the
+// desktop is HDR/Advanced Color, DXGI_FORMAT_R16G16B16A16_FLOAT) into the
+// gamma-encoded sRGB space every downstream pass and the 8-bit back buffer
+// expect. Standard IEC 61966-2-1 OETF, applied per channel.
+float3 LinearToSRGB(float3 c)
+{
+    c = max(c, float3(0.0, 0.0, 0.0));
+    float3 lo = c * 12.92;
+    float3 hi = 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+    return lerp(hi, lo, step(c, 0.0031308));
 }
 
 float TriDither(float2 uv)
