@@ -115,11 +115,13 @@ From the **Viewport** tab, click **Enhance this screen**. Your desktop is now be
 | `Ctrl + Alt + R` | Reset to the default balanced profile |
 | `Ctrl + Alt + Q` | Clean exit and teardown (restores the desktop) |
 | `Ctrl + Alt + Esc` | Emergency disable |
+| `Ctrl + Alt + M` | Next monitor |
+| `Ctrl + Alt + Shift + M` | Previous monitor |
 
 **Multi-monitor targeting:**
 
 ```cmd
-DesktopVisualEnhanceOverlay.exe --monitor 0    :: Primary monitor
+DesktopVisualEnhanceOverlay.exe --monitor 0    :: DXGI output 0 (not always primary)
 DesktopVisualEnhanceOverlay.exe --monitor 1    :: Secondary monitor
 DesktopVisualEnhanceOverlay.exe --profile 2    :: Start with the Tactical Game profile
 ```

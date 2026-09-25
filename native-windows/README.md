@@ -82,7 +82,7 @@ These hotkeys operate globally across all games, desktop apps, and full-screen w
 
 The overlay supports multi-monitor setups:
 ```cmd
-DesktopVisualEnhanceOverlay.exe --monitor 0    :: Primary monitor
+DesktopVisualEnhanceOverlay.exe --monitor 0    :: DXGI output 0 (not always primary)
 DesktopVisualEnhanceOverlay.exe --monitor 1    :: Secondary monitor
 DesktopVisualEnhanceOverlay.exe --profile 2    :: Start with Tactical Game profile
 ```

@@ -1,6 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, AlertTriangle, MonitorPlay, Power, Zap } from 'lucide-react';
-import { ProcessingMode, ShaderParameters } from '../types';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Link2,
+  MonitorPlay,
+  Power,
+  Unlink2,
+  Zap
+} from 'lucide-react';
+import { EnhancementProfile, ProcessingMode, ShaderParameters } from '../types';
 import {
   applyNativeOverlay,
   isNativeOverlaySupported,
@@ -9,25 +19,53 @@ import {
   useNativeOverlayStatus
 } from '../utils/nativeOverlay';
 
+export type PresetScope = 'shared' | 'per_monitor';
+
+const SCOPE_KEY = 'optishade_preset_scope';
+const MONITOR_PROFILES_KEY = 'optishade_monitor_profiles';
+
+function loadScope(): PresetScope {
+  try {
+    const v = localStorage.getItem(SCOPE_KEY);
+    return v === 'per_monitor' ? 'per_monitor' : 'shared';
+  } catch {
+    return 'shared';
+  }
+}
+
+function loadMonitorProfiles(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(MONITOR_PROFILES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 interface NativeOverlayBarProps {
   params: ShaderParameters;
   processingMode: ProcessingMode;
   enhancementEnabled: boolean;
+  profiles: EnhancementProfile[];
+  activeProfileId: string;
+  onSelectProfile: (profile: EnhancementProfile) => void;
   onNotify?: (message: string) => void;
 }
 
 /**
- * Drives the native Direct3D 11 overlay.
- *
- * This is the path that actually enhances the real screen: the engine captures
- * the chosen monitor with DXGI Desktop Duplication and paints the graded frame
- * back on top of the desktop, so it works on a single monitor with no mirroring
- * and no black frames when other windows are in front.
+ * Drives the native Direct3D 11 overlay and lets the user cycle monitors
+ * with either a shared preset (all screens use the same look) or per-monitor
+ * presets (each screen remembers its own profile).
  */
 export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
   params,
   processingMode,
   enhancementEnabled,
+  profiles,
+  activeProfileId,
+  onSelectProfile,
   onNotify
 }) => {
   const supported = isNativeOverlaySupported();
@@ -35,25 +73,105 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
   const [selectedMonitor, setSelectedMonitor] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [presetScope, setPresetScope] = useState<PresetScope>(loadScope);
+  const [monitorProfiles, setMonitorProfiles] = useState<Record<string, string>>(loadMonitorProfiles);
 
   const running = status.processAlive && status.running;
 
-  // Follow the engine's own monitor choice until the user overrides it
   useEffect(() => {
-    if (selectedMonitor === null && typeof status.monitor === 'number' && status.monitors.length > 0) {
+    try {
+      localStorage.setItem(SCOPE_KEY, presetScope);
+    } catch {
+      /* ignore */
+    }
+  }, [presetScope]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MONITOR_PROFILES_KEY, JSON.stringify(monitorProfiles));
+    } catch {
+      /* ignore */
+    }
+  }, [monitorProfiles]);
+
+  // Prefer the primary monitor once a list is available.
+  useEffect(() => {
+    if (status.monitors.length === 0) return;
+
+    const primary = status.monitors.find((m) => m.isPrimary);
+    const engineChoice =
+      typeof status.monitor === 'number' && status.monitors.some((m) => m.index === status.monitor)
+        ? status.monitor
+        : primary
+          ? primary.index
+          : status.monitors[0].index;
+
+    if (selectedMonitor === null) {
+      setSelectedMonitor(engineChoice);
+      return;
+    }
+
+    if (!status.monitors.some((m) => m.index === selectedMonitor)) {
+      setSelectedMonitor(engineChoice);
+      return;
+    }
+
+    // Follow engine when it cycles monitors via hotkey (Ctrl+Alt+M).
+    if (running && typeof status.monitor === 'number' && selectedMonitor !== status.monitor) {
       setSelectedMonitor(status.monitor);
     }
-  }, [status.monitor, status.monitors.length, selectedMonitor]);
+  }, [status.monitor, status.monitors, selectedMonitor, running]);
 
-  // Live parameter streaming while the overlay is running
+  const applyProfileForMonitor = useCallback(
+    (monitorIndex: number, notify = true) => {
+      if (presetScope !== 'per_monitor') return;
+
+      const assignedId = monitorProfiles[String(monitorIndex)];
+      const profile =
+        (assignedId && profiles.find((p) => p.id === assignedId)) ||
+        profiles.find((p) => p.id === activeProfileId) ||
+        profiles[0];
+
+      if (!profile) return;
+
+      if (profile.id !== activeProfileId) {
+        onSelectProfile(profile);
+        if (notify) {
+          onNotify?.(
+            `Screen ${monitorIndex + 1}: loaded preset “${profile.name}”`
+          );
+        }
+      }
+    },
+    [presetScope, monitorProfiles, profiles, activeProfileId, onSelectProfile, onNotify]
+  );
+
+  // When the engine moves to a different monitor (hotkey), load that screen's preset.
+  useEffect(() => {
+    if (!running || presetScope !== 'per_monitor') return;
+    if (typeof status.monitor !== 'number') return;
+    applyProfileForMonitor(status.monitor, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status.monitor, running, presetScope]);
+
+  // Live parameter streaming while the overlay is running.
   useEffect(() => {
     if (!supported || !running) return;
     applyNativeOverlay(params, {
       enabled: enhancementEnabled,
-      mode: processingMode,
-      monitor: selectedMonitor ?? undefined
+      mode: processingMode
     });
-  }, [supported, running, params, enhancementEnabled, processingMode, selectedMonitor]);
+  }, [supported, running, params, enhancementEnabled, processingMode]);
+
+  // In per-monitor mode, remember the active profile for the current screen.
+  useEffect(() => {
+    if (presetScope !== 'per_monitor') return;
+    if (selectedMonitor === null) return;
+    setMonitorProfiles((prev) => {
+      if (prev[String(selectedMonitor)] === activeProfileId) return prev;
+      return { ...prev, [String(selectedMonitor)]: activeProfileId };
+    });
+  }, [activeProfileId, selectedMonitor, presetScope]);
 
   const activeMonitorLabel = useMemo(() => {
     const monitor = status.monitors.find((m) => m.index === (selectedMonitor ?? status.monitor));
@@ -62,13 +180,69 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
     return `${cleanName} ${monitor.resolution}`.trim();
   }, [status.monitors, status.monitor, selectedMonitor]);
 
+  const profileForSelected = useMemo(() => {
+    if (selectedMonitor === null) return null;
+    if (presetScope === 'shared') {
+      return profiles.find((p) => p.id === activeProfileId) || null;
+    }
+    const id = monitorProfiles[String(selectedMonitor)] || activeProfileId;
+    return profiles.find((p) => p.id === id) || null;
+  }, [selectedMonitor, presetScope, monitorProfiles, profiles, activeProfileId]);
+
+  const switchToMonitor = useCallback(
+    (index: number, notify = true) => {
+      setSelectedMonitor(index);
+      if (running) {
+        applyNativeOverlay(params, {
+          enabled: enhancementEnabled,
+          mode: processingMode,
+          monitor: index
+        });
+      }
+      if (presetScope === 'per_monitor') {
+        applyProfileForMonitor(index, notify);
+      } else if (notify) {
+        const mon = status.monitors.find((m) => m.index === index);
+        const label = mon
+          ? `Screen ${index + 1}${mon.isPrimary ? ' (primary)' : ''}`
+          : `Screen ${index + 1}`;
+        onNotify?.(`Overlay moved to ${label}`);
+      }
+    },
+    [
+      running,
+      params,
+      enhancementEnabled,
+      processingMode,
+      presetScope,
+      applyProfileForMonitor,
+      status.monitors,
+      onNotify
+    ]
+  );
+
+  const cycleMonitor = useCallback(
+    (direction: 1 | -1) => {
+      if (status.monitors.length < 2) return;
+      const current = selectedMonitor ?? status.monitor ?? 0;
+      const sorted = [...status.monitors].sort((a, b) => a.index - b.index);
+      const pos = sorted.findIndex((m) => m.index === current);
+      const nextPos = (pos + direction + sorted.length) % sorted.length;
+      switchToMonitor(sorted[nextPos].index, true);
+    },
+    [status.monitors, selectedMonitor, status.monitor, switchToMonitor]
+  );
+
   const handleStart = async () => {
     setBusy(true);
     setError(null);
+
+    // Shared preset mode covers EVERY connected monitor at once.
+    // Per-monitor mode still starts on primary; cycle to move the single overlay.
     const result = await startNativeOverlay(params, {
       enabled: enhancementEnabled,
       mode: processingMode,
-      monitor: selectedMonitor ?? undefined
+      coverAll: presetScope === 'shared'
     });
     setBusy(false);
 
@@ -76,7 +250,11 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
       setError(result.error || 'Failed to start the overlay engine.');
       return;
     }
-    onNotify?.('Native GPU overlay running. Your whole screen is being enhanced.');
+    onNotify?.(
+      presetScope === 'shared'
+        ? 'Overlay running on all screens with the same preset.'
+        : 'Overlay running. Cycle screens with Ctrl+Alt+M; each can use its own preset.'
+    );
   };
 
   const handleStop = async () => {
@@ -87,14 +265,25 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
   };
 
   const handleMonitorChange = (index: number) => {
-    setSelectedMonitor(index);
-    if (running) {
-      applyNativeOverlay(params, {
-        enabled: enhancementEnabled,
-        mode: processingMode,
-        monitor: index
-      });
-    }
+    switchToMonitor(index, true);
+  };
+
+  const toggleScope = () => {
+    setPresetScope((prev) => {
+      const next: PresetScope = prev === 'shared' ? 'per_monitor' : 'shared';
+      if (next === 'per_monitor' && selectedMonitor !== null) {
+        setMonitorProfiles((mp) => ({
+          ...mp,
+          [String(selectedMonitor)]: activeProfileId
+        }));
+        onNotify?.(
+          'Per-monitor presets on. Each screen remembers its own profile. Cycle with Ctrl+Alt+M.'
+        );
+      } else {
+        onNotify?.('Shared preset on. All screens use the same active profile.');
+      }
+      return next;
+    });
   };
 
   if (!supported) {
@@ -125,18 +314,73 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
 
         <div className="flex-1" />
 
+        {/* Shared vs per-monitor preset mode */}
+        <button
+          type="button"
+          onClick={toggleScope}
+          title={
+            presetScope === 'shared'
+              ? 'All monitors enhanced at once with the same preset. Click for per-monitor mode.'
+              : 'One overlay you can cycle; each screen remembers its own preset. Click for all-screens mode.'
+          }
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+            presetScope === 'shared'
+              ? 'bg-[#0d1219] border-zinc-700 text-zinc-300 hover:border-[#00ff66]/50'
+              : 'bg-[#00ff66]/10 border-[#00ff66]/40 text-[#00ff66]'
+          }`}
+        >
+          {presetScope === 'shared' ? (
+            <>
+              <Link2 className="w-3.5 h-3.5" />
+              All screens (same preset)
+            </>
+          ) : (
+            <>
+              <Unlink2 className="w-3.5 h-3.5" />
+              Cycle screens (per-preset)
+            </>
+          )}
+        </button>
+
         {status.monitors.length > 0 && (
-          <select
-            value={selectedMonitor ?? status.monitor ?? 0}
-            onChange={(e) => handleMonitorChange(Number(e.target.value))}
-            className="bg-[#0d1219] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#00ff66]/60"
-          >
-            {status.monitors.map((monitor) => (
-              <option key={monitor.index} value={monitor.index}>
-                {`Screen ${monitor.index + 1}${monitor.isPrimary ? ' (primary)' : ''} — ${monitor.resolution}`}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => cycleMonitor(-1)}
+              disabled={status.monitors.length < 2}
+              title="Previous monitor (Ctrl+Alt+Shift+M)"
+              className="p-1.5 rounded-lg border border-zinc-700 bg-[#0d1219] text-zinc-300 hover:border-[#00ff66]/50 disabled:opacity-30 disabled:cursor-not-allowed"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <select
+              value={selectedMonitor ?? status.monitor ?? 0}
+              onChange={(e) => handleMonitorChange(Number(e.target.value))}
+              className="bg-[#0d1219] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#00ff66]/60 min-w-[160px]"
+            >
+              {status.monitors.map((monitor) => {
+                const assigned =
+                  presetScope === 'per_monitor'
+                    ? profiles.find((p) => p.id === monitorProfiles[String(monitor.index)])
+                    : null;
+                const suffix = assigned ? ` · ${assigned.name}` : '';
+                return (
+                  <option key={monitor.index} value={monitor.index}>
+                    {`Screen ${monitor.index + 1}${monitor.isPrimary ? ' (primary)' : ''} — ${monitor.resolution}${suffix}`}
+                  </option>
+                );
+              })}
+            </select>
+            <button
+              type="button"
+              onClick={() => cycleMonitor(1)}
+              disabled={status.monitors.length < 2}
+              title="Next monitor (Ctrl+Alt+M)"
+              className="p-1.5 rounded-lg border border-zinc-700 bg-[#0d1219] text-zinc-300 hover:border-[#00ff66]/50 disabled:opacity-30 disabled:cursor-not-allowed"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
 
         {running ? (
@@ -168,7 +412,22 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
           </span>
           {status.width > 0 && <span>{`${status.width} × ${status.height}`}</span>}
           {activeMonitorLabel && <span className="truncate max-w-[280px]">{activeMonitorLabel}</span>}
+          {profileForSelected && (
+            <span className="text-zinc-300">
+              Preset: <span className="text-[#00ff66]">{profileForSelected.name}</span>
+              {presetScope === 'per_monitor' ? ' (this screen)' : ' (all screens)'}
+            </span>
+          )}
           <span>{enhancementEnabled ? 'Effects on' : 'Effects bypassed (Ctrl+Alt+E)'}</span>
+          {(status as { coverAll?: boolean; activeHeads?: number }).coverAll ? (
+            <span className="text-[#00ff66]/80">
+              Covering {(status as { activeHeads?: number }).activeHeads || status.monitors.length} screens
+            </span>
+          ) : (
+            status.monitors.length > 1 && (
+              <span className="text-zinc-500">Cycle screens: Ctrl+Alt+M</span>
+            )
+          )}
         </div>
       )}
 

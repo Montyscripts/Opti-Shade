@@ -8,3 +8,9 @@ coverage/
 !.env.example
 *.exe
 localhost_server.log
+native-windows/build/
+dist/
+build/
+*.log
+.env
+custom_profile.json

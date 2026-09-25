@@ -69,6 +69,8 @@ export interface NativeOverlayOptions {
   enabled: boolean;
   mode: ProcessingMode;
   monitor?: number;
+  /** When true, enhance every connected monitor at once with the same settings. */
+  coverAll?: boolean;
 }
 
 /**
@@ -125,6 +127,9 @@ export function paramsToNativeState(
 
   if (typeof options.monitor === 'number') {
     state.monitor = options.monitor;
+  }
+  if (options.coverAll) {
+    state.coverAll = true;
   }
 
   return state;

@@ -17,7 +17,9 @@ namespace DesktopOverlay {
         PrevProfile       = 1003,
         ResetEffects      = 1004,
         EmergencyDisable  = 1005,
-        QuitApplication   = 1006
+        QuitApplication   = 1006,
+        NextMonitor       = 1007,
+        PrevMonitor       = 1008
     };
 
     class HotkeyManager {

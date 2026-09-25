@@ -18,16 +18,31 @@
 
 namespace DesktopOverlay {
 
-    // Embedded full-screen triangle vertex shader (no vertex buffer required)
+    // Embedded full-screen triangle vertex shader (no vertex buffer required).
+    // g_SrcRotation rotates UVs so an unrotated landscape capture maps correctly
+    // onto a portrait (or otherwise rotated) backbuffer without sideways stretch.
+    // 0 = identity, 1 = 90° CW, 2 = 180°, 3 = 270° CW (90° CCW).
     static const char* g_FullscreenVSSource = R"HLSL(
+        cbuffer CB_Frame : register(b0)
+        {
+            uint   g_SrcRotation;
+            uint3  g_FramePad;
+        };
         struct VS_Output {
             float4 Pos : SV_POSITION;
             float2 UV  : TEXCOORD0;
         };
+        float2 RotateUV(float2 uv, uint rot) {
+            if (rot == 1) return float2(uv.y, 1.0 - uv.x);       // 90 CW
+            if (rot == 2) return float2(1.0 - uv.x, 1.0 - uv.y); // 180
+            if (rot == 3) return float2(1.0 - uv.y, uv.x);       // 270 CW
+            return uv;
+        }
         VS_Output main(uint id : SV_VertexID) {
             VS_Output output;
-            output.UV = float2((id << 1) & 2, id & 2);
-            output.Pos = float4(output.UV * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+            float2 uv = float2((id << 1) & 2, id & 2);
+            output.Pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+            output.UV = RotateUV(uv, g_SrcRotation);
             return output;
         }
     )HLSL";
@@ -357,6 +372,7 @@ float4 main(VS_Output input) : SV_TARGET
         m_CBColorEnhance.Reset();
         m_CBSharpen.Reset();
         m_CBClarity.Reset();
+        m_CBFrame.Reset();
 
         m_LinearSampler.Reset();
         m_PointSampler.Reset();
@@ -382,6 +398,12 @@ float4 main(VS_Output input) : SV_TARGET
 
         desc.ByteWidth = sizeof(CBClarity);
         hr = m_Device->CreateBuffer(&desc, nullptr, &m_CBClarity);
+        if (FAILED(hr)) return false;
+
+        // VS frame CB: rotation + padding (16-byte aligned)
+        struct CBFrame { UINT rotation; UINT pad[3]; };
+        desc.ByteWidth = sizeof(CBFrame);
+        hr = m_Device->CreateBuffer(&desc, nullptr, &m_CBFrame);
         if (FAILED(hr)) return false;
 
         return true;
@@ -533,10 +555,65 @@ float4 main(VS_Output input) : SV_TARGET
         const EffectSettings&     settings,
         ProcessingMode            mode,
         uint32_t width,
-        uint32_t height
+        uint32_t height,
+        uint32_t sourceWidth,
+        uint32_t sourceHeight,
+        uint32_t rotation
     ) {
         const float safeWidth  = static_cast<float>(width  ? width  : 1);
         const float safeHeight = static_cast<float>(height ? height : 1);
+
+        // Decide how much to rotate the source UVs so landscape captures fill
+        // portrait backbuffers (and vice versa) without sideways stretch.
+        const uint32_t srcW = sourceWidth  ? sourceWidth  : width;
+        const uint32_t srcH = sourceHeight ? sourceHeight : height;
+        const bool srcLandscape  = srcW > srcH;
+        const bool destPortrait  = height > width;
+        const bool srcPortrait   = srcH > srcW;
+        const bool destLandscape = width > height;
+
+        // DXGI_MODE_ROTATION: UNSPECIFIED=0 IDENTITY=1 ROTATE90=2 ROTATE180=3 ROTATE270=4
+        UINT uvRotation = 0;
+        if (srcLandscape && destPortrait) {
+            // Unrotated panel content → portrait desktop
+            if (rotation == 4) {          // ROTATE270
+                uvRotation = 3;           // 270 CW
+            } else {
+                uvRotation = 1;           // 90 CW (ROTATE90 or unspecified mismatch)
+            }
+        } else if (srcPortrait && destLandscape) {
+            if (rotation == 4) {
+                uvRotation = 1;
+            } else {
+                uvRotation = 3;
+            }
+        } else if (rotation == 3) {        // ROTATE180, same orientation
+            uvRotation = 2;
+        }
+
+        auto setVSRotation = [&](UINT rot) {
+            if (!m_CBFrame) return;
+            D3D11_MAPPED_SUBRESOURCE mappedFrame = {};
+            if (SUCCEEDED(m_Context->Map(m_CBFrame.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedFrame))) {
+                UINT* data = static_cast<UINT*>(mappedFrame.pData);
+                data[0] = rot;
+                data[1] = 0;
+                data[2] = 0;
+                data[3] = 0;
+                m_Context->Unmap(m_CBFrame.Get(), 0);
+            }
+            ID3D11Buffer* frameCB = m_CBFrame.Get();
+            m_Context->VSSetConstantBuffers(0, 1, &frameCB);
+        };
+
+        // First pass samples the capture texture (may need UV rotation).
+        // Later passes sample dest-sized intermediates — rotation must be 0.
+        setVSRotation(uvRotation);
+
+        // Neighbor offsets: use source texel size only while sampling the
+        // capture texture; intermediates use dest size (updated after pass 1).
+        const float sampleW = static_cast<float>(srcW ? srcW : 1);
+        const float sampleH = static_cast<float>(srcH ? srcH : 1);
 
         D3D11_MAPPED_SUBRESOURCE mapped;
         if (SUCCEEDED(m_Context->Map(m_CBColorEnhance.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
@@ -569,7 +646,7 @@ float4 main(VS_Output input) : SV_TARGET
             cb->sharpenRadius = settings.sharpenRadius;
             cb->sharpenThreshold = settings.sharpenThreshold;
             cb->sharpenEdgeSensitivity = settings.sharpenEdgeSensitivity;
-            cb->pixelSize = XMFLOAT2(1.0f / safeWidth, 1.0f / safeHeight);
+            cb->pixelSize = XMFLOAT2(1.0f / sampleW, 1.0f / sampleH);
             cb->padding = XMFLOAT2(0.0f, 0.0f);
             m_Context->Unmap(m_CBSharpen.Get(), 0);
         }
@@ -608,7 +685,7 @@ float4 main(VS_Output input) : SV_TARGET
             return;
         }
 
-        // PASS 1: colour grading into ping
+        // PASS 1: colour grading into ping (rotate UVs if capture is unrotated)
         m_Context->OMSetRenderTargets(1, &pingRTV, nullptr);
         m_Context->PSSetShader(m_ColorGradingPS.Get(), nullptr, 0);
         m_Context->PSSetShaderResources(0, 1, &sourceSRV);
@@ -616,6 +693,19 @@ float4 main(VS_Output input) : SV_TARGET
 
         ID3D11RenderTargetView* nullRTV = nullptr;
         m_Context->OMSetRenderTargets(1, &nullRTV, nullptr);
+
+        // Intermediate textures are dest-sized and already oriented — no rotation
+        setVSRotation(0);
+        if (SUCCEEDED(m_Context->Map(m_CBSharpen.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            CBSharpen* cb = static_cast<CBSharpen*>(mapped.pData);
+            cb->sharpenStrength = settings.sharpenStrength;
+            cb->sharpenRadius = settings.sharpenRadius;
+            cb->sharpenThreshold = settings.sharpenThreshold;
+            cb->sharpenEdgeSensitivity = settings.sharpenEdgeSensitivity;
+            cb->pixelSize = XMFLOAT2(1.0f / safeWidth, 1.0f / safeHeight);
+            cb->padding = XMFLOAT2(0.0f, 0.0f);
+            m_Context->Unmap(m_CBSharpen.Get(), 0);
+        }
 
         ID3D11ShaderResourceView* currentInputSRV = pingSRV;
 
