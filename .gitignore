@@ -14,3 +14,5 @@ build/
 *.log
 .env
 custom_profile.json
+node_modules/
+bun.lock
