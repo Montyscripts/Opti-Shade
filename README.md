@@ -6,7 +6,7 @@
 <div align="center">
 
 [![Status](https://img.shields.io/badge/Status-Active%20Development-orange)](https://github.com/Montyscripts/Opti-Shade)
-[![License](https://img.shields.io/badge/License-Not%20Yet%20Set-lightgrey.svg)](#-license)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Engine: C++20 / D3D11](https://img.shields.io/badge/Engine-C%2B%2B20%20%2F%20D3D11-0078D4.svg?logo=cplusplus&logoColor=white)](native-windows)
 [![UI: Electron + React](https://img.shields.io/badge/UI-Electron%20%2B%20React-47848F.svg?logo=electron&logoColor=white)](src)
 [![Platform: Windows 10 | 11](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6.svg?logo=windows&logoColor=white)](#-quick-start)
@@ -279,7 +279,7 @@ Questions, feedback, or issues about OptiShade?
 
 ## 📄 License
 
-No license has been set for this repository yet — all rights are reserved by the author until one is added.
+This project is open-source software licensed under the [**MIT License**](LICENSE).
 
 ---
 
