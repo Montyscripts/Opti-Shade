@@ -1,18 +1,37 @@
+# Dependencies
 node_modules/
+
+# Build output
 build/
 dist/
-coverage/
-.DS_Store
+native-windows/build/
+
+# Compiled binaries
+*.exe
+
+# Logs
 *.log
+localhost_server.log
+
+# Environment / secrets
 .env*
 !.env.example
-*.exe
-localhost_server.log
+
+# OS / editor cruft
+.DS_Store
+
+# Local-only files
+custom_profile.json
+bun.lock
+
+# Coverage
+coverage/
+node_modules/
 native-windows/build/
 dist/
 build/
+*.exe
 *.log
 .env
 custom_profile.json
-node_modules/
 bun.lock

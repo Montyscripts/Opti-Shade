@@ -84,30 +84,22 @@ cd Opti-Shade
 
 ---
 
-### 3. First-time setup (one time)
-
-Open **PowerShell** in the OptiShade folder (Shift + right-click empty space → *Open in Terminal*), then run:
-
-```powershell
-npm install
-cd native-windows
-.\build.bat
-cd ..
-```
-
-Wait until you see **`[SUCCESS] Real Direct3D 11 engine built successfully`**.
-
----
-
-### 4. Start the app (every day)
+### 3. Set up and start (one script does both)
 
 Double-click:
 
-**`Start OptiShade.vbs`**
+**`Rebuild_And_Start_OptiShade.bat`**
 
-That’s it. The control panel opens by itself.
+The first time you run it, it installs any missing tools (Node.js, CMake, C++ Build Tools), installs the npm packages, builds the native D3D11 engine, starts the local web server, and opens OptiShade - all in one go. Wait for the **`[OK] Engine built`** message during the first run.
 
-> Prefer a window with status text? Use **`Start OptiShade.bat`** instead.
+---
+
+### 4. Start the app (every day after that)
+
+Just double-click **`Rebuild_And_Start_OptiShade.bat`** again. It's safe to run every time - it skips steps that are already done and rebuilds the engine to pick up any code changes.
+
+> Only want to relaunch without rebuilding the engine? Run it from a command prompt with the `/nobuild` flag:
+> `Rebuild_And_Start_OptiShade.bat /nobuild`
 
 ---
 
@@ -129,10 +121,10 @@ That’s it. The control panel opens by itself.
 
 | Problem | Fix |
 |---------|-----|
-| `npm` is not recognized | Install Node.js, then **close and reopen** PowerShell |
-| Build fails | Install the C++ workload in Visual Studio, then run `native-windows\build.bat` again |
-| “Engine not built yet” in the UI | Run `native-windows\build.bat` once |
-| App window never opens | Run `Start OptiShade.bat` (not the `.vbs`) and read the messages |
+| `npm`, CMake, or the C++ tools are missing | `Rebuild_And_Start_OptiShade.bat` installs these automatically the first time - just let it run |
+| Build fails | Restart your PC if the C++ Build Tools were just installed, then run `Rebuild_And_Start_OptiShade.bat` again |
+| "Engine not built yet" in the UI | Run `Rebuild_And_Start_OptiShade.bat` once (without the `/nobuild` flag) |
+| App window never opens | Watch the messages in the `Rebuild_And_Start_OptiShade.bat` window, and check the separate "OptiShade Web Server" window it opens |
 
 ---
 
@@ -226,9 +218,10 @@ OptiShade/
 ├── engine/
 │   └── WindowsOverlay.cs        # Legacy C# fallback (no GPU sharpening)
 ├── main.cjs / preload.cjs      # Electron main process & context-isolated preload bridge
-├── run_localhost.bat           # Starts the Vite dev server
+├── Rebuild_And_Start_OptiShade.bat  # One-click setup + build + launch (use this)
+├── run_localhost.bat           # Starts the Vite dev server (used internally by the launcher)
 ├── overlay.bat                 # Native engine launcher / build menu
-└── custom_profile.json         # Saved custom visual profile
+└── custom_profile.json         # Saved custom visual profile (not committed to git)
 ```
 
 ---
