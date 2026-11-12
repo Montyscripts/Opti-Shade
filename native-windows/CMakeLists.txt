@@ -22,6 +22,7 @@ set(SOURCES
     src/CubeLutParser.cpp
     src/Profiler.cpp
     src/ControlChannel.cpp
+    src/WgcWindowCapture.cpp  # remote-desktop fix: single-window capture (additive)
 )
 
 set(HEADERS
@@ -36,6 +37,7 @@ set(HEADERS
     include/CubeLutParser.h
     include/Profiler.h
     include/ControlChannel.h
+    include/WgcWindowCapture.h  # remote-desktop fix (additive)
 )
 
 add_executable(DesktopVisualEnhanceOverlay WIN32 ${SOURCES} ${HEADERS})
@@ -54,6 +56,7 @@ target_link_libraries(DesktopVisualEnhanceOverlay PRIVATE
     user32
     gdi32
     shell32
+    windowsapp  # C++/WinRT activation (Windows.Graphics.Capture) - remote-desktop fix
 )
 
 # Custom post-build step to copy HLSL shaders to output directory

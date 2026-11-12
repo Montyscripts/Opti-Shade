@@ -57,9 +57,12 @@ window.optiShade = {
   start: (state) => ipcRenderer.invoke('OVERLAY_START', state || {}),
   stop: () => ipcRenderer.invoke('OVERLAY_STOP'),
   apply: (state) => ipcRenderer.invoke('OVERLAY_APPLY', state || {}),
+  windows: () => ipcRenderer.invoke('OVERLAY_WINDOWS'),  // remote-desktop fix
 
   onStatus: (fn) => {
     statusListeners.add(fn);
     return () => statusListeners.delete(fn);
   }
 };
+
+require('./remote-view-preload.cjs');

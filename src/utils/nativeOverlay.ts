@@ -113,6 +113,11 @@ export function paramsToNativeState(
     clarityRadius: params.clarityRadius,
     clarityThreshold: clamp01(params.clarityThreshold / 100),
 
+    // Texture & Detail (section 6): normalised for the engine.
+    textureStrength: Math.max(-1, Math.min(1, (params.textureStrength ?? 0) / 100)),
+    dehaze: clamp01((params.dehaze ?? 0) / 100),
+    midtonePunch: clamp01((params.midtonePunch ?? 0) / 100),
+
     lutEnabled: false, // 3D LUTs are preview-only until a .cube is loaded natively
     lutStrength: clamp01(params.lutStrength / 100),
 

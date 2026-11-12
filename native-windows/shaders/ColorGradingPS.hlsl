@@ -90,6 +90,22 @@ float4 main(VS_Output input) : SV_TARGET
         }
     }
 
+    if (g_Dehaze > 0.001)
+    {
+        float dhDark = min(color.r, min(color.g, color.b));
+        float dhVeil = saturate(dhDark * g_Dehaze * 0.4);
+        color = (color - dhVeil) / max(1.0 - dhVeil, 0.05);
+        float dhLuma = GetLuminance(color);
+        color = lerp(float3(dhLuma, dhLuma, dhLuma), color, 1.0 + g_Dehaze * 0.15);
+    }
+
+    if (g_MidtonePunch > 0.001)
+    {
+        float3 mpBase = saturate(color);
+        float3 mpCurve = mpBase * mpBase * (3.0 - 2.0 * mpBase);
+        color = lerp(color, mpCurve, g_MidtonePunch * 0.8);
+    }
+
     if (g_VignetteIntensity > 0.01)
     {
         float2 dist = (uv - 0.5) * float2(g_Resolution.x / max(g_Resolution.y, 1.0), 1.0);

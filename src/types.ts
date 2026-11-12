@@ -40,6 +40,11 @@ export interface ShaderParameters {
   lutStrength: number;         // 0 to 100% (default 100)
   activeLutId: string;         // 'none' | 'cinematic_teal' | 'golden_hour' | 'bleach_bypass' | 'anime_pop' | 'matrix_green' | 'custom'
 
+  // 6b. Texture & Detail (section 6)
+  textureStrength?: number;    // -100 (smooth) to +100 (texture) (default 0)
+  dehaze?: number;             // 0 to 100 (default 0)
+  midtonePunch?: number;       // 0 to 100 (default 0)
+
   // 7. Atmosphere & Refinements
   bloomEnabled: boolean;
   bloomIntensity: number;      // 0 to 100 (default 0)

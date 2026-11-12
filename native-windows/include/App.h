@@ -14,6 +14,7 @@
 #include "ProfileManager.h"
 #include "Profiler.h"
 #include "ControlChannel.h"
+#include "WgcWindowCapture.h"  // remote-desktop fix (additive)
 
 #include <string>
 #include <vector>
@@ -55,8 +56,15 @@ namespace DesktopOverlay {
         void NextMonitor();
         void PrevMonitor();
 
+        // Remote-desktop fix: 0 = whole screen (default, local-only).
+        // Nonzero = capture only that HWND via WGC and lift the capture
+        // exclusion, so the enhanced window is visible over Remote Desktop /
+        // AnyDesk / Parsec etc. See WgcWindowCapture.h for why.
+        void SetRemoteWindowTarget(unsigned long long hwndValue);
+
     private:
         void ProcessFrame();
+        void ProcessFrameWindowMode();  // remote-desktop fix: single-window path
         void OnHotkeyAction(HotkeyAction action);
         void PollControlChannel();
         void PublishStatus(bool force);
@@ -76,6 +84,7 @@ namespace DesktopOverlay {
         ProfileManager  m_Profiles;
         Profiler        m_Profiler;
         ControlChannel  m_Control;
+        WgcWindowCapture m_WindowCapture;  // remote-desktop fix
 
         // Live settings pushed from the OptiShade control panel
         EffectSettings m_LiveSettings;
@@ -100,6 +109,14 @@ namespace DesktopOverlay {
         int m_PosY = 0;
         uint32_t m_TargetMonitorIndex = 0;
         HANDLE m_ParentProcess = nullptr;
+
+        // Remote-desktop fix: non-null while scoped to one window (see
+        // SetRemoteWindowTarget / ProcessFrameWindowMode).
+        HWND m_RemoteWindowTarget = nullptr;
+        uint32_t m_SavedWidth = 0;   // whole-screen size, restored on exit
+        uint32_t m_SavedHeight = 0;
+        int m_SavedPosX = 0;
+        int m_SavedPosY = 0;
     };
 
 } // namespace DesktopOverlay

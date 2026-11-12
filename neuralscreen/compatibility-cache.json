@@ -1,0 +1,50 @@
+{
+  "entries": {
+    "32640afc543b6be1c926bcb7ffb1b8fa202d3f62cd1ca9e4019e3dcb454d6822": {
+      "attempted": 3,
+      "created_at": 1794354000.4053345,
+      "expected": 3,
+      "key": {
+        "app_version": "2.6.4",
+        "display_mode": {
+          "height": 360,
+          "motion_format": "RG16F",
+          "pixel_format": "RGBA8",
+          "route": {
+            "bundled_fallback": {
+              "present": true,
+              "sha256": "dcc0dc2414aedec4a8e084647070383be068554042587180c20c784d4772d36f"
+            },
+            "byo_candidate": {
+              "present": false,
+              "sha256": ""
+            },
+            "core_preload": null,
+            "forwarder": null,
+            "forwarder_enabled": false,
+            "probe_contract": "canonical-rgba8-rg16f-640x360-3frames-v2-cack",
+            "runtime_source": "bundled",
+            "via_core": false,
+            "windows_build": 26200
+          },
+          "width": 640
+        },
+        "driver_version": "32.0.16.2114",
+        "runtime_sha256": "dcc0dc2414aedec4a8e084647070383be068554042587180c20c784d4772d36f",
+        "selected_gpu": {
+          "architecture_group": 368,
+          "configured_index": 0,
+          "name": "RTX 3060 Ti",
+          "resolved_index": 0
+        },
+        "worker_sha256": "8e9cc1c4fa2327d30232fe0c213eecccbe40d3f90d6fb37584045c2c7d84052e"
+      },
+      "passed": 3,
+      "quarantine_until": null,
+      "reason": "success",
+      "stage": "complete",
+      "status": "pass"
+    }
+  },
+  "schema": "neuralscreen.compatibility/v1"
+}

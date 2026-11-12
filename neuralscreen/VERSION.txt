@@ -1,0 +1,6 @@
+NeuralScreen 1.6.0
+commit: 47807a8c99e8b473efdcc7d9b5be2ba8b70b414b
+runtime: nvngx_dlssnr.dll sha256 dcc0dc2414aedec4a8e084647070383be068554042587180c20c784d4772d36f
+kernel archs: sm_120, sm_75, sm_86, sm_89
+targets: RTX 30/40/50 (sm_86/89/120 kernels, spoof 0x1B0; RTX 20 cannot run - below minimum)
+built: 2026-09-11 15:17:56 UTC

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Header } from './components/Header';
+import { RemoteViewToggle } from './components/RemoteViewToggle';
 import { ViewportComparison } from './components/ViewportComparison';
 import { ParameterControls } from './components/ParameterControls';
 import { ProfilesPanel } from './components/ProfilesPanel';
@@ -324,6 +325,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#07080c] text-zinc-100 flex flex-col selection:bg-[#00ff66]/30 selection:text-[#00ff66] relative overflow-x-hidden font-sans">
+      <RemoteViewToggle />
       {/* Subtle architectural ambient illumination */}
       <div className="fixed inset-0 pointer-events-none bg-[radial-gradient(ellipse_80%_40%_at_50%_-15%,rgba(0,255,102,0.08),transparent_70%)] z-0" />
 

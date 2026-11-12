@@ -64,8 +64,8 @@ namespace DesktopOverlay {
                                   // (HDR/Advanced Color desktop, R16G16B16A16_FLOAT),
                                   // requiring an OETF pass before it can be written
                                   // into the 8-bit sRGB pipeline. 0 for normal SDR.
-        float    padding0;
-        float    padding1;
+        float    dehaze;         // 0.0 to 1.0  (section 6)
+        float    midtonePunch;   // 0.0 to 1.0  (section 6)
         float    padding2;       // pad struct to 96 bytes (6 x 16-byte registers)
     };
 
@@ -85,7 +85,7 @@ namespace DesktopOverlay {
         float clarityStrength;       // 0.0 to 1.0
         float clarityRadius;         // Radius
         float clarityThreshold;      // Edge threshold
-        float padding;
+        float textureStrength;       // -1.0 (smooth) to +1.0 (texture), 0 = off
     };
 
     struct EffectSettings {
@@ -116,6 +116,11 @@ namespace DesktopOverlay {
         float clarityStrength = 0.25f;
         float clarityRadius = 3.0f;
         float clarityThreshold = 0.02f;
+
+        // Texture & Detail (section 6)
+        float textureStrength = 0.0f;   // -1..+1
+        float dehaze = 0.0f;            // 0..1
+        float midtonePunch = 0.0f;      // 0..1
 
         // 3D LUT
         bool  lutEnabled = false;

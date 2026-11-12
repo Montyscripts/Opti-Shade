@@ -99,6 +99,7 @@ namespace DesktopOverlay {
             if (key == "quit")           { cmd.quit = ToBool(val); continue; }
             if (key == "enabled")        { cmd.enabled = ToBool(val); cmd.hasEnabled = true; continue; }
             if (key == "monitor")        { cmd.monitorIndex = static_cast<uint32_t>(std::atoi(val.c_str())); cmd.hasMonitor = true; continue; }
+            if (key == "remoteWindowHwnd") { cmd.remoteWindowHwnd = _strtoui64(val.c_str(), nullptr, 10); cmd.hasRemoteWindow = true; continue; }
             if (key == "mode") {
                 cmd.hasMode = true;
                 if (val == "low_latency")   cmd.mode = ProcessingMode::LowLatency;
@@ -136,6 +137,11 @@ namespace DesktopOverlay {
             else if (key == "clarityStrength")        s.clarityStrength = ToFloat(val);
             else if (key == "clarityRadius")          s.clarityRadius = ToFloat(val);
             else if (key == "clarityThreshold")       s.clarityThreshold = ToFloat(val);
+
+            // Texture & Detail (section 6): already normalised by the UI bridge.
+            else if (key == "textureStrength")       s.textureStrength = ToFloat(val);
+            else if (key == "dehaze")                 s.dehaze = ToFloat(val);
+            else if (key == "midtonePunch")           s.midtonePunch = ToFloat(val);
 
             else if (key == "lutEnabled")             s.lutEnabled = ToBool(val);
             else if (key == "lutStrength")            s.lutStrength = ToFloat(val);

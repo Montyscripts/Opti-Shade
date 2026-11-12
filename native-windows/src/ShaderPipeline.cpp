@@ -18,6 +18,8 @@
 
 namespace DesktopOverlay {
 
+    static inline float OsClamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
     // Embedded full-screen triangle vertex shader (no vertex buffer required).
     // g_SrcRotation rotates UVs so an unrotated landscape capture maps correctly
     // onto a portrait (or otherwise rotated) backbuffer without sideways stretch.
@@ -74,6 +76,11 @@ cbuffer CB_ColorEnhance : register(b0)
     float g_VignetteIntensity;
     float g_FilmGrainIntensity;
     float2 g_Resolution;
+
+    uint  g_SourceIsLinear;
+    float g_Dehaze;
+    float g_MidtonePunch;
+    float g_PadColor;
 };
 
 cbuffer CB_Sharpen : register(b1)
@@ -92,7 +99,7 @@ cbuffer CB_Clarity : register(b2)
     float g_ClarityStrength;
     float g_ClarityRadius;
     float g_ClarityThreshold;
-    float g_PaddingClarity;
+    float g_Texture;
 };
 
 struct VS_Output
@@ -217,6 +224,22 @@ float4 main(VS_Output input) : SV_TARGET
         }
     }
 
+    if (g_Dehaze > 0.001)
+    {
+        float dhDark = min(color.r, min(color.g, color.b));
+        float dhVeil = saturate(dhDark * g_Dehaze * 0.4);
+        color = (color - dhVeil) / max(1.0 - dhVeil, 0.05);
+        float dhLuma = GetLuminance(color);
+        color = lerp(float3(dhLuma, dhLuma, dhLuma), color, 1.0 + g_Dehaze * 0.15);
+    }
+
+    if (g_MidtonePunch > 0.001)
+    {
+        float3 mpBase = saturate(color);
+        float3 mpCurve = mpBase * mpBase * (3.0 - 2.0 * mpBase);
+        color = lerp(color, mpCurve, g_MidtonePunch * 0.8);
+    }
+
     if (g_VignetteIntensity > 0.01)
     {
         float2 dist = (uv - 0.5) * float2(g_Resolution.x / max(g_Resolution.y, 1.0), 1.0);
@@ -285,9 +308,35 @@ float4 main(VS_Output input) : SV_TARGET
     float4 centerSample = g_SourceTexture.Sample(g_LinearSampler, uv);
     float3 center = centerSample.rgb;
 
-    if (g_ClarityStrength < 0.001)
+    if (g_ClarityStrength < 0.001 && abs(g_Texture) < 0.001)
     {
         return centerSample;
+    }
+
+    // Texture: fine-scale (1px) detail, boosted away from hard edges when
+    // positive, smoothed when negative.
+    float3 texOut = center;
+    if (abs(g_Texture) > 0.001)
+    {
+        float3 fineMean = (g_SourceTexture.Sample(g_LinearSampler, uv + float2(g_PixelSize.x, 0.0)).rgb
+                         + g_SourceTexture.Sample(g_LinearSampler, uv - float2(g_PixelSize.x, 0.0)).rgb
+                         + g_SourceTexture.Sample(g_LinearSampler, uv + float2(0.0, g_PixelSize.y)).rgb
+                         + g_SourceTexture.Sample(g_LinearSampler, uv - float2(0.0, g_PixelSize.y)).rgb) * 0.25;
+        float3 fineDetail = center - fineMean;
+        if (g_Texture > 0.0)
+        {
+            float edgeMask = 1.0 - saturate(GetLuminance(abs(fineDetail)) * 6.0);
+            texOut = center + fineDetail * (g_Texture * 2.5 * edgeMask);
+        }
+        else
+        {
+            texOut = center - fineDetail * saturate(-g_Texture);
+        }
+    }
+
+    if (g_ClarityStrength < 0.001)
+    {
+        return float4(saturate(texOut), 1.0);
     }
 
     float2 r = g_PixelSize * g_ClarityRadius * 2.0;
@@ -318,7 +367,7 @@ float4 main(VS_Output input) : SV_TARGET
     blur /= max(totalWeight, 1e-4);
 
     float3 detail = center - blur;
-    float3 enhanced = center + detail * (g_ClarityStrength * 1.8);
+    float3 enhanced = texOut + detail * (g_ClarityStrength * 1.8);
 
     return float4(saturate(enhanced), 1.0);
 }
@@ -637,6 +686,9 @@ float4 main(VS_Output input) : SV_TARGET
             cb->vignetteIntensity = settings.vignetteEnabled ? (settings.vignetteIntensity / 100.0f) : 0.0f;
             cb->filmGrainIntensity = settings.grainEnabled ? (settings.grainIntensity / 100.0f) : 0.0f;
             cb->resolution = XMFLOAT2(safeWidth, safeHeight);
+            cb->dehaze = OsClamp(settings.dehaze, 0.0f, 1.0f);
+            cb->midtonePunch = OsClamp(settings.midtonePunch, 0.0f, 1.0f);
+            cb->padding2 = 0.0f;
             m_Context->Unmap(m_CBColorEnhance.Get(), 0);
         }
 
@@ -658,7 +710,7 @@ float4 main(VS_Output input) : SV_TARGET
             cb->clarityStrength = settings.clarityEnabled ? settings.clarityStrength : 0.0f;
             cb->clarityRadius = settings.clarityRadius;
             cb->clarityThreshold = settings.clarityThreshold;
-            cb->padding = 0.0f;
+            cb->textureStrength = OsClamp(settings.textureStrength, -1.0f, 1.0f);
             m_Context->Unmap(m_CBClarity.Get(), 0);
         }
 
@@ -669,8 +721,8 @@ float4 main(VS_Output input) : SV_TARGET
         m_Context->PSSetSamplers(0, 2, samplers);
 
         const bool needsSharpen = settings.sharpenEnabled && (settings.sharpenStrength > 0.01f);
-        const bool needsClarity = settings.clarityEnabled &&
-                                  (settings.clarityStrength > 0.01f) &&
+        const bool needsClarity = ((settings.clarityEnabled && settings.clarityStrength > 0.01f) ||
+                                   std::fabs(settings.textureStrength) > 0.01f) &&
                                   (mode != ProcessingMode::LowLatency);
 
         if (!needsSharpen && !needsClarity) {

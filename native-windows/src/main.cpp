@@ -5,10 +5,16 @@
 
 #include "../include/App.h"
 #include <windows.h>
+#include <winrt/base.h>  // remote-desktop fix: WgcWindowCapture needs a WinRT apartment
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
     // Ensure Per-Monitor V2 DPI awareness for native pixel coordinates on Windows 11
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    // Remote-desktop fix: Windows.Graphics.Capture (used only when the user
+    // picks a window in "Remote view") requires this thread to have a WinRT
+    // apartment. Harmless when the window-capture feature is never used.
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
     DesktopOverlay::App app;
     if (!app.Initialize(hInstance)) {

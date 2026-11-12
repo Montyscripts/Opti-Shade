@@ -11,9 +11,35 @@ float4 main(VS_Output input) : SV_TARGET
     float4 centerSample = g_SourceTexture.Sample(g_LinearSampler, uv);
     float3 center = centerSample.rgb;
 
-    if (g_ClarityStrength < 0.001)
+    if (g_ClarityStrength < 0.001 && abs(g_Texture) < 0.001)
     {
         return centerSample;
+    }
+
+    // Texture: fine-scale (1px) detail, boosted away from hard edges when
+    // positive, smoothed when negative.
+    float3 texOut = center;
+    if (abs(g_Texture) > 0.001)
+    {
+        float3 fineMean = (g_SourceTexture.Sample(g_LinearSampler, uv + float2(g_PixelSize.x, 0.0)).rgb
+                         + g_SourceTexture.Sample(g_LinearSampler, uv - float2(g_PixelSize.x, 0.0)).rgb
+                         + g_SourceTexture.Sample(g_LinearSampler, uv + float2(0.0, g_PixelSize.y)).rgb
+                         + g_SourceTexture.Sample(g_LinearSampler, uv - float2(0.0, g_PixelSize.y)).rgb) * 0.25;
+        float3 fineDetail = center - fineMean;
+        if (g_Texture > 0.0)
+        {
+            float edgeMask = 1.0 - saturate(GetLuminance(abs(fineDetail)) * 6.0);
+            texOut = center + fineDetail * (g_Texture * 2.5 * edgeMask);
+        }
+        else
+        {
+            texOut = center - fineDetail * saturate(-g_Texture);
+        }
+    }
+
+    if (g_ClarityStrength < 0.001)
+    {
+        return float4(saturate(texOut), 1.0);
     }
 
     float2 r = g_PixelSize * g_ClarityRadius * 2.0;
@@ -44,7 +70,7 @@ float4 main(VS_Output input) : SV_TARGET
     blur /= max(totalWeight, 1e-4);
 
     float3 detail = center - blur;
-    float3 enhanced = center + detail * (g_ClarityStrength * 1.8);
+    float3 enhanced = texOut + detail * (g_ClarityStrength * 1.8);
 
     return float4(saturate(enhanced), 1.0);
 }

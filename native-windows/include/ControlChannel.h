@@ -32,6 +32,13 @@ namespace DesktopOverlay {
 
         bool hasSettings = false;
         EffectSettings settings;
+
+        // Remote-desktop fix: 0 = whole screen (default), nonzero = capture
+        // only this HWND via WGC so the overlay can be un-excluded from
+        // capture without self-capturing the whole desktop. Set from Opti-
+        // Shade's "Remote view" window picker.
+        bool hasRemoteWindow = false;
+        unsigned long long remoteWindowHwnd = 0;
     };
 
     class ControlChannel {

@@ -55,6 +55,13 @@ const TAB_TOOLTIPS: Record<string, TabTooltip> = {
     whatItDoes: 'Acts like a camera lens aperture and tone curve. It adjusts overall light intensity, reveals hidden details in dark shadows, and tames blinding bright spots without washing out your picture.',
     howToUse: 'If a game or video is too dark, raise Shadows (+20%) or Exposure (+0.5 EV). If the picture looks foggy or faded, increase Contrast (+10%).'
   },
+  texture_detail: {
+    id: 'texture_detail',
+    title: '6. Texture & Detail',
+    badge: 'Fine Detail, Haze & Punch',
+    whatItDoes: 'Texture boosts (or softens) the fine surface detail in skin, fabric, foliage and stone without crunching hard edges. Dehaze cuts through fog and washed-out looks. Midtone Punch adds depth by deepening the middle of the tone curve.',
+    howToUse: 'Start with Texture around +20 for crisper surfaces, or go negative for a smoother look. Add Dehaze +10 to +30 on foggy or faded scenes. Midtone Punch +20 gives a richer, more dimensional image.'
+  },
   color_lut: {
     id: 'color_lut',
     title: '2. Color, Balance & 3D LUT',
@@ -708,6 +715,30 @@ export const ParameterControls: React.FC<ParameterControlsProps> = ({
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Section 6: Texture & Detail */}
+        <div className="bg-[#05070c]/85 border border-white/[0.06] hover:border-[#00ff66]/30 transition-all rounded-2xl p-4 flex flex-col gap-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+            <div
+              onMouseEnter={(e) => handleShowTooltip('texture_detail', e)}
+              onMouseMove={handleMouseMove}
+              onMouseLeave={handleHideTooltip}
+              className="flex items-center gap-2 cursor-help group/tab select-none"
+            >
+              <Layers className="w-4 h-4 text-[#00ff66] group-hover/tab:scale-110 transition-transform" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 font-display group-hover/tab:text-[#00ff66] transition-colors">
+                6. Texture &amp; Detail
+              </h3>
+              <span className="text-[10px] font-mono text-[#00ff66]/80 group-hover/tab:text-[#00ff66] bg-[#00ff66]/10 px-2 py-0.5 rounded-full border border-[#00ff66]/30 group-hover/tab:border-[#00ff66]/60 flex items-center gap-1 shadow-[0_0_6px_rgba(0,255,102,0.15)] transition-all">
+                <HelpCircle className="w-3 h-3" />
+                <span className="hidden sm:inline">What's this?</span>
+              </span>
+            </div>
+          </div>
+          {renderSlider('p-texture', 'Texture', params.textureStrength ?? 0, -100, 100, 1, 0, '%', (v) => update('textureStrength', v), 'Boosts fine surface detail (positive) or smooths it (negative) without harsh edge halos.')}
+          {renderSlider('p-dehaze', 'Dehaze', params.dehaze ?? 0, 0, 100, 1, 0, '%', (v) => update('dehaze', v), 'Removes haze and washed-out fog, restoring depth and color.')}
+          {renderSlider('p-midpunch', 'Midtone Punch', params.midtonePunch ?? 0, 0, 100, 1, 0, '%', (v) => update('midtonePunch', v), 'Adds dimensional depth by deepening the midtone curve.')}
         </div>
 
       </div>

@@ -26,6 +26,7 @@ let statusTimer = null;
 let commandSeq = 0;
 let lastCommandState = null;
 let coverAllMonitors = false;
+let remoteView = null;
 
 
 // ---------------------------------------------------------------------------
@@ -495,7 +496,15 @@ app.whenReady().then(() => {
 
   // Keep the control panel out of any screen capture (including the native
   // overlay's own capture), so no infinite mirror appears.
-  win.setContentProtection(true);
+  // Remote-desktop fix: protection is now decided by remote-view.cjs (auto: off while a
+  // remote session is active, so the panel is visible remotely). Starts protected
+  // only when no remote session is detected.
+  remoteView = require('./remote-view.cjs').register({
+    ipcMain, app, controlDir: CONTROL_DIR, getWindow: () => win,
+    notify: (s) => { if (win && !win.isDestroyed()) win.webContents.send('REMOTE_STATUS', s); }
+  });
+  win.setContentProtection(false); // remote-view.cjs takes over within ms
+  remoteView.start();
 
   win.loadURL('http://localhost:3000');
 
@@ -555,6 +564,21 @@ ipcMain.handle('OVERLAY_INFO', async () => {
     running: overlayHeads.length > 0 || !!overlayProcess,
     status
   };
+});
+
+// Remote-desktop fix: window picker for OptiShade's OWN native overlay.
+ipcMain.handle('OVERLAY_WINDOWS', async () => {
+  try {
+    const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
+    const out = [];
+    for (const src of sources) {
+      const m = /^window:(\d+):/.exec(src.id);
+      const name = (src.name || '').trim();
+      if (!m || !name || /opti-?shade/i.test(name)) continue;
+      out.push({ hwnd: Number(m[1]), name });
+    }
+    return out;
+  } catch { return []; }
 });
 
 // ---------------------------------------------------------------------------

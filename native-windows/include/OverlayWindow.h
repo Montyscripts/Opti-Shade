@@ -26,6 +26,14 @@ namespace DesktopOverlay {
         void SetClickThrough(bool enable);
         void SetGeometry(int x, int y, int width, int height);
 
+        // Remote-desktop fix: false (default) = excluded from every capture
+        // API (the original anti-mirror behaviour). true = NOT excluded, so
+        // Remote Desktop/AnyDesk/etc can see this window. Only call with
+        // true while this overlay is scoped to a SINGLE other window (see
+        // WgcWindowCapture) - calling it with true in whole-screen mode
+        // reintroduces the infinite self-capture mirror.
+        void SetCaptureVisible(bool visible);
+
         HWND GetHwnd() const { return m_Hwnd; }
         bool IsVisible() const { return m_IsVisible; }
 
@@ -36,6 +44,7 @@ namespace DesktopOverlay {
         HINSTANCE m_HInstance = nullptr;
         bool m_IsVisible = false;
         bool m_ClickThrough = true;
+        bool m_RemoteVisible = false;  // remote-desktop fix: see SetCaptureVisible
 
         // Whatever window was legitimately focused (the game, a browser,
         // OptiShade itself) before this overlay appeared, or the last window

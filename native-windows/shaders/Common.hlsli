@@ -35,7 +35,9 @@ cbuffer CB_ColorEnhance : register(b0)
     uint  g_SourceIsLinear; // 1 when the captured frame is linear-light scRGB
                              // (HDR/Advanced Color desktop) and needs an OETF
                              // pass before it matches the 8-bit sRGB pipeline.
-    float3 g_PaddingColorEnhance;
+    float  g_Dehaze;
+    float  g_MidtonePunch;
+    float  g_PaddingColorEnhance;
 };
 
 cbuffer CB_Sharpen : register(b1)
@@ -54,7 +56,7 @@ cbuffer CB_Clarity : register(b2)
     float g_ClarityStrength;
     float g_ClarityRadius;
     float g_ClarityThreshold;
-    float g_PaddingClarity;
+    float g_Texture;
 };
 
 struct VS_Output

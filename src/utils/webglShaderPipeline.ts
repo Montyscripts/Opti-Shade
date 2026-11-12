@@ -57,6 +57,11 @@ uniform float u_clarityStrength;
 uniform float u_clarityRadius;
 uniform float u_clarityThreshold;
 
+// Texture & Detail (section 6)
+uniform float u_textureAmount;
+uniform float u_dehaze;
+uniform float u_midtonePunch;
+
 // 3D LUT
 uniform int   u_lutEnabled;
 uniform float u_lutStrength;
@@ -87,6 +92,7 @@ float triDither(vec2 uv);
 vec3 sampleSource(vec2 uv);
 vec3 applyColorGrading(vec3 c, vec2 uv);
 vec3 applyClarity(vec2 uv, vec3 center);
+vec3 applyTexture(vec2 uv, vec3 color);
 vec3 applySharpening(vec2 uv, vec3 centerColor);
 vec3 applyBloom(vec2 uv, vec3 color);
 vec3 applyDepthStopOverlay(vec3 color);
@@ -188,6 +194,22 @@ vec3 applyColorGrading(vec3 c, vec2 uv) {
             float vibFactor = 1.0 + u_vibrance * (1.0 - sat * 0.7);
             color = mix(vec3(curLuma), color, vibFactor);
         }
+    }
+
+    // 7b. Dehaze (section 6)
+    if (u_dehaze > 0.001) {
+        float dhDark = min(color.r, min(color.g, color.b));
+        float dhVeil = clamp(dhDark * u_dehaze * 0.4, 0.0, 1.0);
+        color = (color - dhVeil) / max(1.0 - dhVeil, 0.05);
+        float dhLuma = getLuma(color);
+        color = mix(vec3(dhLuma), color, 1.0 + u_dehaze * 0.15);
+    }
+
+    // 7c. Midtone Punch (section 6)
+    if (u_midtonePunch > 0.001) {
+        vec3 mpBase = clamp(color, 0.0, 1.0);
+        vec3 mpCurve = mpBase * mpBase * (3.0 - 2.0 * mpBase);
+        color = mix(color, mpCurve, u_midtonePunch * 0.8);
     }
 
     // 8. 3D LUT Simulation (Parametric LUT models)
@@ -298,6 +320,22 @@ vec3 applyClarity(vec2 uv, vec3 center) {
     float weight = exp(-diffLuma * 14.0 / (u_clarityThreshold * 0.01 + 0.08));
 
     return clamp(center + highPass * (weight * u_clarityStrength * 2.4), 0.0, 1.0);
+}
+
+// Texture: fine-scale detail boost (or smoothing when negative)
+vec3 applyTexture(vec2 uv, vec3 color) {
+    if (abs(u_textureAmount) < 0.01) {
+        return color;
+    }
+    vec2 px = 1.0 / u_resolution;
+    vec3 fineMean = (sampleSource(uv + vec2(px.x, 0.0)) + sampleSource(uv - vec2(px.x, 0.0))
+                   + sampleSource(uv + vec2(0.0, px.y)) + sampleSource(uv - vec2(0.0, px.y))) * 0.25;
+    vec3 fine = sampleSource(uv) - fineMean;
+    if (u_textureAmount > 0.0) {
+        float edgeMask = 1.0 - clamp(getLuma(abs(fine)) * 6.0, 0.0, 1.0);
+        return clamp(color + fine * (u_textureAmount * 2.5 * edgeMask), 0.0, 1.0);
+    }
+    return clamp(color - fine * clamp(-u_textureAmount, 0.0, 1.0), 0.0, 1.0);
 }
 
 // HDR Specular Bloom & Radiance Diffusion
@@ -419,7 +457,7 @@ void main() {
     vec3 graded = applyColorGrading(sourceColor, uv);
 
     // Pass 3: Clarity & Micro-contrast
-    vec3 clarified = applyClarity(uv, graded);
+    vec3 clarified = applyTexture(uv, applyClarity(uv, graded));
 
     // Pass 4: CAS Adaptive Sharpening (High Fidelity Edge Contrast)
     vec3 enhanced = applySharpening(uv, clarified);
@@ -516,7 +554,7 @@ export class WebGLShaderPipeline {
       'u_highlights', 'u_shadows', 'u_blacks', 'u_whites', 'u_sharpenEnabled',
       'u_sharpenStrength', 'u_sharpenRadius', 'u_sharpenThreshold',
       'u_sharpenEdgeSensitivity', 'u_clarityEnabled', 'u_clarityStrength',
-      'u_clarityRadius', 'u_clarityThreshold', 'u_lutEnabled', 'u_lutStrength',
+      'u_clarityRadius', 'u_clarityThreshold', 'u_textureAmount', 'u_dehaze', 'u_midtonePunch', 'u_lutEnabled', 'u_lutStrength',
       'u_lutPreset', 'u_bloomEnabled', 'u_bloomIntensity', 'u_bloomThreshold',
       'u_vignetteEnabled', 'u_vignetteIntensity', 'u_debandEnabled',
       'u_grainEnabled', 'u_grainIntensity',
@@ -627,6 +665,9 @@ export class WebGLShaderPipeline {
     gl.uniform1f(this.uniforms['u_clarityStrength'], params.clarityStrength / 100.0);
     gl.uniform1f(this.uniforms['u_clarityRadius'], params.clarityRadius);
     gl.uniform1f(this.uniforms['u_clarityThreshold'], params.clarityThreshold);
+    gl.uniform1f(this.uniforms['u_textureAmount'], (params.textureStrength ?? 0) / 100.0);
+    gl.uniform1f(this.uniforms['u_dehaze'], (params.dehaze ?? 0) / 100.0);
+    gl.uniform1f(this.uniforms['u_midtonePunch'], (params.midtonePunch ?? 0) / 100.0);
 
     // 3D LUT
     let lutPresetCode = 0;

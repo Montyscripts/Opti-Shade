@@ -217,6 +217,7 @@ namespace DesktopOverlay {
 
     void App::Shutdown() {
         m_IsRunning = false;
+        m_WindowCapture.Stop();  // remote-desktop fix
         m_Overlay.Show(false);
         m_Hotkeys.Shutdown();
         m_Pipeline.Shutdown();
@@ -375,6 +376,148 @@ namespace DesktopOverlay {
         return true;
     }
 
+    // ---------------------------------------------------------------------
+    // Remote-desktop fix - see WgcWindowCapture.h for the full explanation.
+    // NOT YET COMPILED/TESTED (see the note in WgcWindowCapture.h).
+    // ---------------------------------------------------------------------
+    void App::SetRemoteWindowTarget(unsigned long long hwndValue) {
+        HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndValue));
+        if (hwnd == m_RemoteWindowTarget) return;
+
+        if (hwnd && !IsWindow(hwnd)) {
+            OutputDebugStringW(L"[OptiShade] remote window target is not a valid window.\n");
+            return;
+        }
+
+        if (hwnd) {
+            // Entering window mode: remember the whole-screen geometry so it
+            // can be restored exactly when the user switches back.
+            if (!m_RemoteWindowTarget) {
+                m_SavedWidth = m_Width;
+                m_SavedHeight = m_Height;
+                m_SavedPosX = m_PosX;
+                m_SavedPosY = m_PosY;
+            }
+            if (!m_WindowCapture.Start(m_Renderer.GetDevice(), hwnd)) {
+                OutputDebugStringW(L"[OptiShade] failed to start window capture (WGC) for the "
+                                   L"selected window - staying on the whole screen.\n");
+                return;
+            }
+            m_RemoteWindowTarget = hwnd;
+            m_FirstFramePresented = false;  // force a fresh show/present at the new size
+            // Capture exclusion is lifted once the overlay has actually been
+            // resized to the window's rect, in ProcessFrameWindowMode() below
+            // (never lift it while still covering the whole screen).
+        } else {
+            m_WindowCapture.Stop();
+            m_RemoteWindowTarget = nullptr;
+            m_Overlay.SetCaptureVisible(false);  // back to the safe, excluded default
+            m_Width = m_SavedWidth ? m_SavedWidth : m_Width;
+            m_Height = m_SavedHeight ? m_SavedHeight : m_Height;
+            m_PosX = m_SavedPosX;
+            m_PosY = m_SavedPosY;
+            m_Overlay.SetGeometry(m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height));
+            m_Renderer.ResizeBuffers(m_Width, m_Height);
+            m_FirstFramePresented = false;
+        }
+    }
+
+    void App::ProcessFrameWindowMode() {
+        m_Profiler.BeginFrame();
+
+        if (m_WindowCapture.IsWindowGone()) {
+            OutputDebugStringW(L"[OptiShade] the selected window closed - back to the whole screen.\n");
+            SetRemoteWindowTarget(0);
+            m_Profiler.EndFrame();
+            return;
+        }
+
+        // Follow the target window: it can move or be resized at any time,
+        // and the overlay must match its CLIENT rect exactly, or the enhanced
+        // picture would sit offset from the real window underneath it.
+        RECT rect = {};
+        if (!GetClientRect(m_RemoteWindowTarget, &rect)) {
+            m_Profiler.EndFrame();
+            return;
+        }
+        POINT topLeft = { rect.left, rect.top };
+        ClientToScreen(m_RemoteWindowTarget, &topLeft);
+        const int winX = topLeft.x;
+        const int winY = topLeft.y;
+        const uint32_t winW = static_cast<uint32_t>(rect.right - rect.left);
+        const uint32_t winH = static_cast<uint32_t>(rect.bottom - rect.top);
+        if (winW < 16 || winH < 16) { m_Profiler.EndFrame(); return; }  // minimised or not yet laid out
+
+        const uint32_t timeoutMs = m_FirstFramePresented ? 12 : 250;
+        ID3D11Texture2D* capturedTexture = nullptr;
+        if (!m_WindowCapture.AcquireFrame(&capturedTexture)) {
+            m_Profiler.EndFrame();
+            return;  // no new frame yet - the last presented one is still on screen
+        }
+
+        if (winX != m_PosX || winY != m_PosY || winW != m_Width || winH != m_Height) {
+            m_PosX = winX;
+            m_PosY = winY;
+            m_Width = winW;
+            m_Height = winH;
+            m_Overlay.SetGeometry(m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height));
+            m_Renderer.ResizeBuffers(m_Width, m_Height);
+        }
+
+        ComPtr<ID3D11ShaderResourceView> capturedSRV;
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+        srvDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvDesc.Texture2D.MipLevels = 1;
+        HRESULT hr = m_Renderer.GetDevice()->CreateShaderResourceView(capturedTexture, &srvDesc, &capturedSRV);
+        capturedTexture->Release();  // balance AddRef from AcquireFrame
+        if (FAILED(hr) || !capturedSRV) { m_Profiler.EndFrame(); return; }
+
+        if (!m_FirstFramePresented) {
+            // Only now - once the overlay matches the target window's rect,
+            // not the whole screen - is it safe to stop excluding it from
+            // capture (see WgcWindowCapture.h for why order matters here).
+            m_Overlay.SetCaptureVisible(true);
+            m_Overlay.Show(true);
+        }
+
+        m_Renderer.BeginFrame();
+        m_Pipeline.Execute(
+            capturedSRV.Get(),
+            m_Renderer.GetBackBufferRTV(),
+            m_Renderer.GetPingRTV(),
+            m_Renderer.GetPingSRV(),
+            m_Renderer.GetPongRTV(),
+            m_Renderer.GetPongSRV(),
+            CurrentSettings(),
+            m_Mode,
+            m_Width,
+            m_Height,
+            m_WindowCapture.GetWidth(),
+            m_WindowCapture.GetHeight(),
+            0  // DXGI_MODE_ROTATION_IDENTITY - a single app window is never "rotated"
+        );
+        m_Renderer.EndFrame(false);
+
+        if (!m_FirstFramePresented) {
+            m_Renderer.EndFrame(false);
+            m_FirstFramePresented = true;
+        }
+
+        ++m_FramesInWindow;
+        LARGE_INTEGER nowQpc;
+        QueryPerformanceCounter(&nowQpc);
+        const double elapsed = static_cast<double>(nowQpc.QuadPart - m_FpsWindowStart.QuadPart) /
+                               static_cast<double>(m_QpcFrequency.QuadPart);
+        if (elapsed >= 0.5) {
+            m_MeasuredFps = static_cast<float>(m_FramesInWindow / elapsed);
+            m_FramesInWindow = 0;
+            m_FpsWindowStart = nowQpc;
+        }
+
+        m_Profiler.EndFrame();
+    }
+
     void App::PollControlChannel() {
         LiveCommand cmd;
         if (!m_Control.Poll(cmd, 40)) return;
@@ -401,6 +544,10 @@ namespace DesktopOverlay {
             SetEnhancementEnabled(cmd.enabled);
         }
 
+        if (cmd.hasRemoteWindow) {
+            SetRemoteWindowTarget(cmd.remoteWindowHwnd);
+        }
+
         PublishStatus(true);
     }
 
@@ -420,6 +567,8 @@ namespace DesktopOverlay {
         out << "fps=" << m_MeasuredFps << "\n";
         out << "live=" << (m_UseLiveSettings ? 1 : 0) << "\n";
         out << "monitors=" << m_Monitors.size() << "\n";
+        out << "remoteWindowHwnd=" << reinterpret_cast<unsigned long long>(m_RemoteWindowTarget) << "\n";
+        out << "remoteVisible=" << (m_RemoteWindowTarget ? 1 : 0) << "\n";
 
         for (size_t i = 0; i < m_Monitors.size(); ++i) {
             const MonitorDesc& m = m_Monitors[i];
@@ -434,6 +583,15 @@ namespace DesktopOverlay {
 
     void App::ProcessFrame() {
         if (!m_EnhancementActive) return;
+
+        // Remote-desktop fix: a single-window target is handled by its own,
+        // much simpler path (no monitor/rotation bookkeeping, no DXGI Desktop
+        // Duplication) so the well-tested whole-screen path below is
+        // untouched when no remote window is selected.
+        if (m_RemoteWindowTarget) {
+            ProcessFrameWindowMode();
+            return;
+        }
 
         m_Profiler.BeginFrame();
 

@@ -100,6 +100,7 @@ namespace DesktopOverlay {
         // Graphics Capture, so it never captures its own output (the
         // infinite-mirror effect) and screen sharing / recording still see
         // the untouched desktop.
+        m_RemoteVisible = false;
         if (!SetWindowDisplayAffinity(m_Hwnd, WDA_EXCLUDEFROMCAPTURE)) {
             // Needs Windows 10 2004+. Without it the overlay would capture
             // itself, so make the failure visible in a debugger instead of
@@ -135,7 +136,7 @@ namespace DesktopOverlay {
             // Some driver / DWM transitions drop these and the window either
             // goes fully black or starts capturing itself.
             SetLayeredWindowAttributes(m_Hwnd, 0, 255, LWA_ALPHA);
-            SetWindowDisplayAffinity(m_Hwnd, WDA_EXCLUDEFROMCAPTURE);
+            SetWindowDisplayAffinity(m_Hwnd, m_RemoteVisible ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE);
 
             ShowWindow(m_Hwnd, SW_SHOWNOACTIVATE);
             SetWindowPos(m_Hwnd, HWND_TOPMOST, 0, 0, 0, 0,
@@ -169,6 +170,14 @@ namespace DesktopOverlay {
             exStyle &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
         }
         SetWindowLongPtr(m_Hwnd, GWL_EXSTYLE, exStyle);
+    }
+
+    void OverlayWindow::SetCaptureVisible(bool visible) {
+        m_RemoteVisible = visible;
+        if (!m_Hwnd) return;
+        if (!SetWindowDisplayAffinity(m_Hwnd, visible ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE)) {
+            OutputDebugStringW(L"[OptiShade] SetWindowDisplayAffinity change failed.\n");
+        }
     }
 
     void OverlayWindow::SetGeometry(int x, int y, int width, int height) {
