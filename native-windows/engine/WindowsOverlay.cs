@@ -32,6 +32,9 @@ namespace DesktopVisualEnhancement
         [DllImport("user32.dll")]
         public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool DestroyIcon(IntPtr hIcon);
+
         [DllImport("gdi32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         public static extern IntPtr CreateDC(string lpszDriver, string lpszDevice, string lpszOutput, IntPtr lpInitData);
 
@@ -92,6 +95,10 @@ namespace DesktopVisualEnhancement
             public Rectangle Bounds;
             public bool IsPrimary;
             public IntPtr Hdc;
+            // True when Hdc came from GetDC(IntPtr.Zero) instead of
+            // CreateDC: such a DC must be released with ReleaseDC, never
+            // DeleteDC (see InitializeMonitors fallback + Exit cleanup).
+            public bool HdcFromGetDC;
             public RAMP OriginalRamp;
             public bool HasOriginalRamp;
         }
@@ -122,18 +129,30 @@ namespace DesktopVisualEnhancement
         private System.Windows.Forms.Timer m_HudFadeTimer;
         private bool m_ShowHud = true;
         private string m_LastHudAction = "";
-        private string m_ConfigFile = "overlay_config.json";
-        private string m_CustomProfileFile = "custom_profile.json";
+        // Config paths are absolute under the exe directory, not relative
+        // to the working directory: the old relative "custom_profile.json"
+        // was read/written wherever the process happened to start from,
+        // while other paths in this file already used BaseDirectory — so a
+        // saved custom profile could silently land in (or load from) a
+        // different folder than the one the UI looks in.
+        private string m_ConfigFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "overlay_config.json");
+        private string m_CustomProfileFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "custom_profile.json");
         private NotifyIcon m_TrayIcon;
+        // Tray icon handle ownership: Bitmap.GetHicon() allocates a fresh
+        // HICON on every call and Icon.FromHandle does NOT own it, so the
+        // handle (and the Icon wrapper) must be destroyed explicitly on
+        // exit or one GDI handle leaks per launch.
+        private IntPtr m_TrayIconHandle = IntPtr.Zero;
+        private Icon m_TrayIconObj;
         private TuningControlForm m_TuningForm;
         private static Mutex s_SingleInstanceMutex;
         private bool m_IsExiting = false;
 
         private readonly string[] m_ProfileNames = {
-            "HDR Dynamic Expand (Default)",
+            "HDR Dynamic Expand",
             "Cinema 4K",
-            "Violence Clarity",
-            "Tactical Games",
+            "Default Balanced",
+            "Tactical Game",
             "Anime & Cel-Shaded",
             "Night Reading & Eye Care",
             "High Clarity & Micro-Texture",
@@ -547,6 +566,9 @@ namespace DesktopVisualEnhancement
                     }
                 }
                 Icon trayIco = Icon.FromHandle(bmp.GetHicon());
+                m_TrayIconHandle = trayIco.Handle;
+                m_TrayIconObj = trayIco;
+                bmp.Dispose(); // GetHicon() already copied what the icon needs
 
                 m_TrayIcon = new NotifyIcon();
                 m_TrayIcon.Icon = trayIco;
@@ -657,7 +679,11 @@ namespace DesktopVisualEnhancement
                 }
                 if (hdc == IntPtr.Zero && scr.Primary)
                 {
+                    // Shared desktop DC, NOT a created DC: remember the
+                    // origin so cleanup releases it with ReleaseDC instead
+                    // of DeleteDC (which is only valid for CreateDC).
                     hdc = GetDC(IntPtr.Zero);
+                    ctx.HdcFromGetDC = (hdc != IntPtr.Zero);
                 }
                 ctx.Hdc = hdc;
 
@@ -1009,7 +1035,10 @@ namespace DesktopVisualEnhancement
         {
             m_Params = p;
             m_CurrentProfile = 8; // Custom Calibrated Profile index
-            if (m_IsEnabled) ApplyProfile(m_CurrentProfile);
+            // Apply the slider values as-is. Do NOT route through
+            // ApplyProfile(8): its LoadCustomProfile() would overwrite p
+            // with the saved file on every slider move.
+            if (m_IsEnabled) ApplyLoadedParams();
             TriggerHud("Custom Parameters Applied");
         }
 
@@ -1040,7 +1069,7 @@ namespace DesktopVisualEnhancement
                 m_Params.MidtoneBoost = 0.38;
                 m_Params.BlackAnchor = 0.04;
             }
-            else if (m_CurrentProfile == 2) // Violence Clarity (Balanced)
+            else if (m_CurrentProfile == 2) // Default Balanced
             {
                 m_Params.MasterIntensity = 1.55;
                 m_Params.Contrast = 0.82;
@@ -1051,7 +1080,7 @@ namespace DesktopVisualEnhancement
                 m_Params.MidtoneBoost = 0.50;
                 m_Params.BlackAnchor = 0.02;
             }
-            else if (m_CurrentProfile == 3) // Tactical Games
+            else if (m_CurrentProfile == 3) // Tactical Game
             {
                 m_Params.MasterIntensity = 1.65;
                 m_Params.Contrast = 0.78;
@@ -1111,6 +1140,16 @@ namespace DesktopVisualEnhancement
                 LoadCustomProfile();
             }
 
+            ApplyLoadedParams();
+        }
+
+        // Shared tail of ApplyProfile: generate the ramp from the CURRENT
+        // m_Params and push it to the hardware + visible overlay. Split out
+        // so ApplyCustomParameters can apply live slider values directly:
+        // routing them through ApplyProfile(8) re-ran LoadCustomProfile()
+        // and overwrote the slider values with the saved file on every move.
+        private void ApplyLoadedParams()
+        {
             RAMP ramp = GenerateRampFromParameters(m_Params);
 
             // Always synchronize parameters to the visible layered overlay engine
@@ -1564,7 +1603,23 @@ namespace DesktopVisualEnhancement
                 if (m_TrayIcon != null)
                 {
                     m_TrayIcon.Visible = false;
+                    m_TrayIcon.Icon = null;
                     m_TrayIcon.Dispose();
+                    m_TrayIcon = null;
+                }
+
+                // Release the tray icon resources: the Icon wrapper and,
+                // separately, the HICON GetHicon() allocated (FromHandle
+                // does not own it). Leaked one GDI handle per launch before.
+                if (m_TrayIconObj != null)
+                {
+                    m_TrayIconObj.Dispose();
+                    m_TrayIconObj = null;
+                }
+                if (m_TrayIconHandle != IntPtr.Zero)
+                {
+                    DestroyIcon(m_TrayIconHandle);
+                    m_TrayIconHandle = IntPtr.Zero;
                 }
 
                 if (m_TuningForm != null && !m_TuningForm.IsDisposed)
@@ -1591,7 +1646,15 @@ namespace DesktopVisualEnhancement
                 {
                     if (m_Monitors[i].Hdc != IntPtr.Zero)
                     {
-                        DeleteDC(m_Monitors[i].Hdc);
+                        // Match the release API to how the DC was obtained:
+                        // GetDC handles go back with ReleaseDC, CreateDC
+                        // handles are destroyed with DeleteDC. The old code
+                        // called DeleteDC unconditionally, which is wrong
+                        // for the shared GetDC fallback handle.
+                        if (m_Monitors[i].HdcFromGetDC)
+                            ReleaseDC(IntPtr.Zero, m_Monitors[i].Hdc);
+                        else
+                            DeleteDC(m_Monitors[i].Hdc);
                         m_Monitors[i].Hdc = IntPtr.Zero;
                     }
                 }
@@ -2377,7 +2440,10 @@ namespace DesktopVisualEnhancement
             btnSaveCustom.Click += (s, e) => {
                 var p = ReadSlidersToParameters();
                 m_ParentOverlay.SaveCustomProfile(p);
-                m_CmbProfile.SelectedIndex = 5;
+                // Custom Calibrated Profile is the LAST entry (index 8),
+                // not index 5 ("Night Reading & Eye Care") — the old code
+                // selected the wrong preset right after saving.
+                m_CmbProfile.SelectedIndex = m_ParentOverlay.GetCurrentProfileIndex();
                 MessageBox.Show(this, "Custom profile saved and activated as your hardware preset!", "Profile Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             this.Controls.Add(btnSaveCustom);
@@ -2488,7 +2554,11 @@ namespace DesktopVisualEnhancement
             p.Saturation = m_TbSaturation.Value / 100.0;
             p.Gamma = m_TbGamma.Value / 100.0;
             p.BlackAnchor = m_TbBlackAnchor.Value / 1000.0;
-            p.MidtoneBoost = 0.15;
+            // MidtoneBoost has no slider: preserve the live value instead
+            // of resetting it to the class default (0.15) on every read —
+            // the old hardcode silently dropped the active profile's boost
+            // (0.50 HDR, 0.65 High Clarity, ...) on the first slider move.
+            p.MidtoneBoost = m_ParentOverlay.GetCurrentParameters().MidtoneBoost;
             return p;
         }
     }
@@ -2662,7 +2732,7 @@ namespace DesktopVisualEnhancement
                     }
                     break;
 
-                case 2: // Violence Clarity
+                case 2: // Default Balanced
                     // High-contrast combat clarity S-curve
                     using (SolidBrush violenceContrast = new SolidBrush(Color.FromArgb(38, 14, 18, 30)))
                     {
@@ -2674,7 +2744,7 @@ namespace DesktopVisualEnhancement
                     }
                     break;
 
-                case 3: // Tactical Games
+                case 3: // Tactical Game
                     // Shadow Equalizer & Anti-fog: lift dark areas with soft amber-cyan separation
                     using (SolidBrush shadowLift = new SolidBrush(Color.FromArgb(30, 45, 55, 70)))
                     {

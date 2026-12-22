@@ -26,6 +26,20 @@ namespace DesktopOverlay {
         if (FAILED(m_Device->CreateQuery(&desc, &m_StartQuery))) return false;
         if (FAILED(m_Device->CreateQuery(&desc, &m_EndQuery))) return false;
 
+        // Cache the DXGI adapter once: EndFrame used to re-query device ->
+        // adapter -> adapter3 on every single frame just to read VRAM.
+        m_Adapter3.Reset();
+        if (m_Device) {
+            ComPtr<IDXGIDevice> dxgiDevice;
+            if (SUCCEEDED(m_Device.As(&dxgiDevice))) {
+                ComPtr<IDXGIAdapter> adapter;
+                if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter))) {
+                    adapter.As(&m_Adapter3); // may stay null on older DXGI; VRAM then stays 0
+                }
+            }
+        }
+        m_FramesSinceVramQuery = kVramSampleInterval;
+
         return true;
     }
 
@@ -33,6 +47,7 @@ namespace DesktopOverlay {
         m_DisjointQuery.Reset();
         m_StartQuery.Reset();
         m_EndQuery.Reset();
+        m_Adapter3.Reset();
         m_Device.Reset();
         m_Context.Reset();
     }
@@ -40,14 +55,14 @@ namespace DesktopOverlay {
     void Profiler::BeginFrame() {
         m_CpuFrameStart = std::chrono::high_resolution_clock::now();
 
-        if (m_Context && m_DisjointQuery && m_StartQuery) {
+        // Sampled GPU timing: only stamp a disjoint query every
+        // kGpuSampleInterval frames. GetData below would otherwise block
+        // the pipeline on every frame waiting for the GPU to catch up.
+        m_GpuSampleActive = (m_FrameCounter % kGpuSampleInterval) == 0;
+        if (m_GpuSampleActive && m_Context && m_DisjointQuery && m_StartQuery) {
             m_Context->Begin(m_DisjointQuery.Get());
             m_Context->End(m_StartQuery.Get());
         }
-    }
-
-    void Profiler::StampGpu(const std::string& name) {
-        // Individual pass timestamp stamps can be added as needed
     }
 
     void Profiler::EndFrame() {
@@ -55,17 +70,19 @@ namespace DesktopOverlay {
         std::chrono::duration<double, std::milli> cpuElapsed = cpuEnd - m_CpuFrameStart;
         m_Metrics.totalCpuFrameTimeMs = cpuElapsed.count();
 
-        if (m_Context && m_DisjointQuery && m_EndQuery) {
+        if (m_GpuSampleActive && m_Context && m_DisjointQuery && m_EndQuery) {
             m_Context->End(m_EndQuery.Get());
             m_Context->End(m_DisjointQuery.Get());
 
-            // Non-blocking query fetch (0 wait spin)
+            // Non-blocking query fetch: DONOTFLUSH on every GetData. The
+            // old code passed 0 (blocking) for the start/end timestamps,
+            // stalling the CPU until the GPU finished the frame.
             D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjointData;
             if (m_Context->GetData(m_DisjointQuery.Get(), &disjointData, sizeof(disjointData), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
-                if (!disjointData.Disjoint) {
+                if (!disjointData.Disjoint && disjointData.Frequency != 0) {
                     UINT64 start = 0, end = 0;
-                    if (m_Context->GetData(m_StartQuery.Get(), &start, sizeof(start), 0) == S_OK &&
-                        m_Context->GetData(m_EndQuery.Get(), &end, sizeof(end), 0) == S_OK) {
+                    if (m_Context->GetData(m_StartQuery.Get(), &start, sizeof(start), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                        m_Context->GetData(m_EndQuery.Get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
                         double delta = static_cast<double>(end - start);
                         m_Metrics.totalGpuFrameTimeMs = (delta / static_cast<double>(disjointData.Frequency)) * 1000.0;
                     }
@@ -73,20 +90,17 @@ namespace DesktopOverlay {
             }
         }
 
-        // Query VRAM if IDXGIAdapter3 available
-        ComPtr<IDXGIDevice> dxgiDevice;
-        if (m_Device && SUCCEEDED(m_Device.As(&dxgiDevice))) {
-            ComPtr<IDXGIAdapter> adapter;
-            if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter))) {
-                ComPtr<IDXGIAdapter3> adapter3;
-                if (SUCCEEDED(adapter.As(&adapter3))) {
-                    DXGI_QUERY_VIDEO_MEMORY_INFO memInfo;
-                    if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memInfo))) {
-                        m_Metrics.vramUsageBytes = memInfo.CurrentUsage;
-                    }
-                }
+        // VRAM is cached: query at most once per kVramSampleInterval
+        // frames from the adapter cached at Initialize, instead of
+        // re-walking the COM chain and re-querying every frame.
+        if (m_Adapter3 && m_FramesSinceVramQuery >= kVramSampleInterval) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO memInfo;
+            if (SUCCEEDED(m_Adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memInfo))) {
+                m_Metrics.vramUsageBytes = memInfo.CurrentUsage;
             }
+            m_FramesSinceVramQuery = 0;
         }
+        ++m_FramesSinceVramQuery;
 
         m_FrameCounter++;
         m_AccumulatedTime += m_Metrics.totalCpuFrameTimeMs;

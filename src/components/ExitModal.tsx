@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Power, RotateCcw, X, Monitor, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 interface ExitModalProps {
@@ -15,6 +15,12 @@ export const ExitModal: React.FC<ExitModalProps> = ({
   onResetGammaOnly
 }) => {
   const [hasExited, setHasExited] = useState<boolean>(false);
+
+  // Reset the success screen whenever the modal reopens, so a second open
+  // starts from the confirm screen instead of the stale "terminated" one.
+  useEffect(() => {
+    if (isOpen) setHasExited(false);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

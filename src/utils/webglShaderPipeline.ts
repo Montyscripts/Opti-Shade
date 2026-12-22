@@ -20,7 +20,6 @@ out vec4 fragColor;
 
 uniform sampler2D u_image;
 uniform vec2 u_resolution;
-uniform vec2 u_sourceResolution;
 
 // Master enable & split comparison
 uniform int   u_enabled;
@@ -28,6 +27,14 @@ uniform int   u_splitEnabled;
 uniform float u_splitPosition;
 uniform int   u_splitMode; // 0 = vertical wipe, 1 = side-by-side, 2 = loupe
 uniform vec2  u_loupeCenter;
+
+// Master & Neural-style (shader-based local enhancement)
+uniform float u_intensity;
+uniform float u_localTone;
+uniform float u_hdrTone;
+uniform float u_skinStructure;
+uniform float u_skinSmoothness;
+uniform float u_skinWarmth;
 
 // Color Grading & Tone Parameters
 uniform float u_exposure;
@@ -89,6 +96,8 @@ float getLuma(vec3 c);
 vec3 rgb2hsv(vec3 c);
 vec3 hsv2rgb(vec3 c);
 float triDither(vec2 uv);
+float skinMask(vec3 c);
+vec3 filmicTone(vec3 c);
 vec3 sampleSource(vec2 uv);
 vec3 applyColorGrading(vec3 c, vec2 uv);
 vec3 applyClarity(vec2 uv, vec3 center);
@@ -122,6 +131,24 @@ float triDither(vec2 uv) {
     float d = fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453);
     float d2 = fract(sin(dot(uv + 0.1, vec2(12.9898, 78.233))) * 43758.5453);
     return (d + d2 - 1.0) / 255.0;
+}
+
+// Soft skin-tone mask — mirrors SkinMask in the native HLSL pipeline.
+float skinMask(vec3 c) {
+    float mx = max(c.r, max(c.g, c.b));
+    float mn = min(c.r, min(c.g, c.b));
+    float m1 = smoothstep(0.30, 0.45, c.r);
+    float m2 = smoothstep(0.02, 0.10, c.r - c.g);
+    float m3 = smoothstep(0.00, 0.06, c.g - c.b);
+    float m4 = 1.0 - smoothstep(0.35, 0.60, mx - mn);
+    float m5 = smoothstep(0.08, 0.20, mx);
+    return clamp(m1 * m2 * m3 * m4 * m5, 0.0, 1.0);
+}
+
+// Filmic HDR-style tone curve — mirrors FilmicTone in the native HLSL.
+vec3 filmicTone(vec3 c) {
+    vec3 x = clamp(c, 0.0, 1.0);
+    return x * (1.0 + 0.25 * x) / (1.0 + 0.45 * x);
 }
 
 vec3 applyColorGrading(vec3 c, vec2 uv) {
@@ -212,6 +239,18 @@ vec3 applyColorGrading(vec3 c, vec2 uv) {
         color = mix(color, mpCurve, u_midtonePunch * 0.8);
     }
 
+    // 7d. HDR Tone: filmic curve with a soft highlight shoulder.
+    if (u_hdrTone > 0.001) {
+        color = mix(color, filmicTone(color), u_hdrTone);
+    }
+
+    // 7e. Skin Warmth: warm (or cool) only skin-looking pixels.
+    if (abs(u_skinWarmth) > 0.001) {
+        float skin = skinMask(clamp(color, 0.0, 1.0));
+        vec3 warm = color * vec3(1.0 + u_skinWarmth * 0.12, 1.0, 1.0 - u_skinWarmth * 0.10);
+        color = mix(color, warm, skin);
+    }
+
     // 8. 3D LUT Simulation (Parametric LUT models)
     if (u_lutEnabled == 1 && u_lutPreset > 0 && u_lutStrength > 0.01) {
         vec3 lutColor = color;
@@ -244,7 +283,7 @@ vec3 applyColorGrading(vec3 c, vec2 uv) {
     if (u_vignetteEnabled == 1 && u_vignetteIntensity > 0.01) {
         vec2 dist = (uv - 0.5) * vec2(u_resolution.x / u_resolution.y, 1.0);
         float d = length(dist);
-        float vig = smoothstep(0.8, 0.25, d * u_vignetteIntensity);
+        float vig = 1.0 - smoothstep(0.25, 0.8, d * u_vignetteIntensity);
         color *= mix(1.0, vig, u_vignetteIntensity);
     }
 
@@ -293,16 +332,23 @@ vec3 applySharpening(vec2 uv, vec3 centerColor) {
     // Adaptive CAS weight with high precision
     vec3 amp = clamp(min(minColor, 2.0 - maxColor) / max(maxColor, vec3(1e-4)), 0.0, 1.0);
     vec3 w = -sqrt(amp) * (u_sharpenStrength * 0.42);
-    vec3 sharpDelta = ((a + b + c + d) * w + rawCenter) / (4.0 * w + 1.0) - rawCenter;
+    // The denominator 4*w + 1 reaches exactly zero at ordinary mid-contrast
+    // values (w = -0.25), producing infinite/NaN pixels. Floor it away from
+    // zero so the result stays finite (the final clamp then bounds it).
+    vec3 denom = max(4.0 * w + 1.0, vec3(0.05));
+    vec3 sharpDelta = ((a + b + c + d) * w + rawCenter) / denom - rawCenter;
 
     // Apply sharpening delta directly to color-graded center
     vec3 enhanced = centerColor + sharpDelta * (1.3 + u_sharpenEdgeSensitivity * 0.7);
     return clamp(enhanced, 0.0, 1.0);
 }
 
-// Local Micro-Contrast & Clarity (Bilateral High-Pass)
+// Local Micro-Contrast & Clarity (Bilateral High-Pass), plus the
+// neural-style local tone and skin controls, which share its local mean.
 vec3 applyClarity(vec2 uv, vec3 center) {
-    if (u_clarityEnabled == 0 || u_clarityStrength < 0.01) {
+    bool clarityOn = u_clarityEnabled == 1 && u_clarityStrength >= 0.01;
+    bool neuralOn = u_localTone > 0.01 || u_skinStructure > 0.01 || u_skinSmoothness > 0.01;
+    if (!clarityOn && !neuralOn) {
         return center;
     }
 
@@ -319,7 +365,34 @@ vec3 applyClarity(vec2 uv, vec3 center) {
     float diffLuma = abs(getLuma(highPass));
     float weight = exp(-diffLuma * 14.0 / (u_clarityThreshold * 0.01 + 0.08));
 
-    return clamp(center + highPass * (weight * u_clarityStrength * 2.4), 0.0, 1.0);
+    vec3 out = center;
+
+    // Local Tone: pull each neighbourhood toward mid-grey (same formula
+    // as the native Clarity pass).
+    if (u_localTone > 0.01) {
+        float localLuma = getLuma(localMean);
+        float toneRatio = pow(0.32 / max(localLuma, 0.03), 0.45);
+        float toneScale = mix(1.0, clamp(toneRatio, 0.55, 2.2), u_localTone * 0.85);
+        out *= toneScale;
+    }
+
+    if (clarityOn) {
+        out += highPass * (weight * u_clarityStrength * 2.4);
+    }
+
+    // Skin & Faces: structure adds the detail term on skin only;
+    // smoothness subtracts it (detail suppression in graded space).
+    if (u_skinStructure > 0.01 || u_skinSmoothness > 0.01) {
+        float skin = skinMask(rawCenter);
+        if (u_skinStructure > 0.01) {
+            out += highPass * (u_skinStructure * 2.2) * skin;
+        }
+        if (u_skinSmoothness > 0.01) {
+            out -= highPass * (u_skinSmoothness * 0.9) * skin;
+        }
+    }
+
+    return clamp(out, 0.0, 1.0);
 }
 
 // Texture: fine-scale detail boost (or smoothing when negative)
@@ -423,6 +496,20 @@ void main() {
             if (uv.x < u_splitPosition) {
                 showOriginalSide = true;
             }
+        } else if (u_splitMode == 1) {
+            // Side-by-side: the full frame is squeezed into each half — original
+            // on the left of the boundary, enhanced on the right.
+            float boundary = clamp(u_splitPosition, 0.02, 0.98);
+            if (abs(v_texCoord.x - boundary) < (1.5 / u_resolution.x)) {
+                isDividerLine = true;
+            } else if (v_texCoord.x < boundary) {
+                uv = vec2(uv.x / boundary, uv.y);
+                originalColor = texture(u_image, uv).rgb;
+                showOriginalSide = true;
+            } else {
+                uv = vec2((uv.x - boundary) / (1.0 - boundary), uv.y);
+                originalColor = texture(u_image, uv).rgb;
+            }
         } else if (u_splitMode == 2) {
             // Magnifying Loupe
             float dist = distance(uv, u_loupeCenter);
@@ -465,8 +552,11 @@ void main() {
     // Pass 5: HDR Specular Bloom
     vec3 bloomed = applyBloom(uv, enhanced);
 
+    // Master Intensity: blend everything back toward the untouched source.
+    vec3 blended = mix(originalColor, bloomed, u_intensity);
+
     // Pass 6: Depth Stop Visual Enhancement Overlay
-    vec3 finalOutput = applyDepthStopOverlay(bloomed);
+    vec3 finalOutput = applyDepthStopOverlay(blended);
 
     fragColor = vec4(finalOutput, 1.0);
 }
@@ -477,6 +567,9 @@ export class WebGLShaderPipeline {
   private program: WebGLProgram | null = null;
   private texture: WebGLTexture | null = null;
   private vao: WebGLVertexArrayObject | null = null;
+  private vbo: WebGLBuffer | null = null;
+  private vertexShader: WebGLShader | null = null;
+  private fragmentShader: WebGLShader | null = null;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
   private lastTexWidth = 0;
   private lastTexHeight = 0;
@@ -496,16 +589,33 @@ export class WebGLShaderPipeline {
 
     const vs = this.compileShader(gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
     const fs = this.compileShader(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
-    if (!vs || !fs) return false;
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      return false;
+    }
+    this.vertexShader = vs;
+    this.fragmentShader = fs;
 
     const program = gl.createProgram();
-    if (!program) return false;
+    if (!program) {
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      this.vertexShader = null;
+      this.fragmentShader = null;
+      return false;
+    }
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.linkProgram(program);
 
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       console.error(gl.getProgramInfoLog(program));
+      gl.deleteProgram(program);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      this.vertexShader = null;
+      this.fragmentShader = null;
       return false;
     }
     this.program = program;
@@ -525,6 +635,7 @@ export class WebGLShaderPipeline {
     const vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+    this.vbo = vbo;
 
     const posLoc = gl.getAttribLocation(program, 'a_position');
     const texLoc = gl.getAttribLocation(program, 'a_texCoord');
@@ -547,7 +658,9 @@ export class WebGLShaderPipeline {
 
     // Cache uniforms
     const uniformNames = [
-      'u_image', 'u_resolution', 'u_sourceResolution',
+      'u_image', 'u_resolution',
+      'u_intensity', 'u_localTone', 'u_hdrTone',
+      'u_skinStructure', 'u_skinSmoothness', 'u_skinWarmth',
       'u_enabled', 'u_splitEnabled', 'u_splitPosition',
       'u_splitMode', 'u_loupeCenter', 'u_exposure', 'u_brightness', 'u_contrast',
       'u_gamma', 'u_saturation', 'u_vibrance', 'u_hue', 'u_temperature', 'u_tint',
@@ -586,20 +699,32 @@ export class WebGLShaderPipeline {
   public uploadImage(source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement): void {
     if (!this.gl || !this.texture) return;
     const gl = this.gl;
+
+    const w =
+      source instanceof HTMLVideoElement
+        ? source.videoWidth
+        : source instanceof HTMLImageElement
+          ? source.naturalWidth
+          : source.width;
+    const h =
+      source instanceof HTMLVideoElement
+        ? source.videoHeight
+        : source instanceof HTMLImageElement
+          ? source.naturalHeight
+          : source.height;
+
+    // Zero-size sources have no pixels to upload; skip the GL call entirely.
+    if (w <= 0 || h <= 0) return;
+
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
 
-    const w = (source as any).videoWidth || (source as any).naturalWidth || (source as any).width || 0;
-    const h = (source as any).videoHeight || (source as any).naturalHeight || (source as any).height || 0;
-
     // Zero-lag texture streaming: subImage update avoids costly GPU memory reallocation
-    if (w > 0 && h > 0 && w === this.lastTexWidth && h === this.lastTexHeight) {
+    if (w === this.lastTexWidth && h === this.lastTexHeight) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    } else if (w > 0 && h > 0) {
+    } else {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
       this.lastTexWidth = w;
       this.lastTexHeight = h;
-    } else {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     }
   }
 
@@ -611,9 +736,7 @@ export class WebGLShaderPipeline {
     splitMode: number,
     loupeCenter: [number, number],
     width: number,
-    height: number,
-    sourceWidth?: number,
-    sourceHeight?: number
+    height: number
   ): void {
     if (!this.gl || !this.program || !this.vao) return;
     const gl = this.gl;
@@ -626,17 +749,20 @@ export class WebGLShaderPipeline {
     gl.uniform1i(this.uniforms['u_image'], 0);
 
     gl.uniform2f(this.uniforms['u_resolution'], width, height);
-    gl.uniform2f(
-      this.uniforms['u_sourceResolution'],
-      sourceWidth && sourceWidth > 0 ? sourceWidth : width,
-      sourceHeight && sourceHeight > 0 ? sourceHeight : height
-    );
 
     gl.uniform1i(this.uniforms['u_enabled'], enabled ? 1 : 0);
     gl.uniform1i(this.uniforms['u_splitEnabled'], splitEnabled ? 1 : 0);
     gl.uniform1f(this.uniforms['u_splitPosition'], splitPosition);
     gl.uniform1i(this.uniforms['u_splitMode'], splitMode);
     gl.uniform2f(this.uniforms['u_loupeCenter'], loupeCenter[0], loupeCenter[1]);
+
+    // Master & neural-style controls
+    gl.uniform1f(this.uniforms['u_intensity'], params.intensity / 100.0);
+    gl.uniform1f(this.uniforms['u_localTone'], params.localTone / 100.0);
+    gl.uniform1f(this.uniforms['u_hdrTone'], params.hdrTone / 100.0);
+    gl.uniform1f(this.uniforms['u_skinStructure'], params.skinStructure / 100.0);
+    gl.uniform1f(this.uniforms['u_skinSmoothness'], params.skinSmoothness / 100.0);
+    gl.uniform1f(this.uniforms['u_skinWarmth'], params.skinWarmth / 100.0);
 
     // Color controls
     gl.uniform1f(this.uniforms['u_exposure'], params.exposure);
@@ -653,9 +779,10 @@ export class WebGLShaderPipeline {
     gl.uniform1f(this.uniforms['u_blacks'], params.blacks / 100.0);
     gl.uniform1f(this.uniforms['u_whites'], params.whites / 100.0);
 
-    // Sharpening
+    // Sharpening (strength clamped on upload: past ~0.6 the CAS denominator
+    // 4*w + 1 can cross zero, so the shader floors it — see applySharpening)
     gl.uniform1i(this.uniforms['u_sharpenEnabled'], params.sharpenEnabled ? 1 : 0);
-    gl.uniform1f(this.uniforms['u_sharpenStrength'], params.sharpenStrength / 100.0);
+    gl.uniform1f(this.uniforms['u_sharpenStrength'], Math.max(0, Math.min(0.85, params.sharpenStrength / 100.0)));
     gl.uniform1f(this.uniforms['u_sharpenRadius'], params.sharpenRadius);
     gl.uniform1f(this.uniforms['u_sharpenThreshold'], params.sharpenThreshold);
     gl.uniform1f(this.uniforms['u_sharpenEdgeSensitivity'], params.sharpenEdgeSensitivity / 100.0);
@@ -706,9 +833,21 @@ export class WebGLShaderPipeline {
   }
 
   public destroy(): void {
-    if (this.gl && this.program) {
-      this.gl.deleteProgram(this.program);
-      this.gl = null;
-    }
+    const gl = this.gl;
+    if (!gl) return;
+    if (this.texture) gl.deleteTexture(this.texture);
+    if (this.vao) gl.deleteVertexArray(this.vao);
+    if (this.vbo) gl.deleteBuffer(this.vbo);
+    if (this.vertexShader) gl.deleteShader(this.vertexShader);
+    if (this.fragmentShader) gl.deleteShader(this.fragmentShader);
+    if (this.program) gl.deleteProgram(this.program);
+    this.texture = null;
+    this.vao = null;
+    this.vbo = null;
+    this.vertexShader = null;
+    this.fragmentShader = null;
+    this.program = null;
+    this.uniforms = {};
+    this.gl = null;
   }
 }

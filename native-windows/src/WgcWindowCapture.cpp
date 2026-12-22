@@ -36,7 +36,12 @@ namespace DesktopOverlay {
         // Direct3D11CaptureFrame::ContentSize() both return this same type.
         winrt::Windows::Graphics::SizeInt32 lastSize{ 0, 0 };
         winrt::event_token closedToken{};
-        bool closed = false;
+        // Atomic: written by the Closed handler on a WinRT thread, read by
+        // AcquireFrame on the main thread. A plain bool here was a race.
+        std::atomic<bool> closed{ false };
+        // Immediate context, fetched once at Start: AcquireFrame used to
+        // call GetImmediateContext on every frame.
+        ComPtr<ID3D11DeviceContext> context;
     };
 
     namespace {
@@ -61,9 +66,11 @@ namespace DesktopOverlay {
         // crash, so swallowing it here is intentional and safe.
         try { winrt::init_apartment(winrt::apartment_type::multi_threaded); } catch (...) {}
 
-        auto impl = new Impl();
+        auto impl = std::make_shared<Impl>();
 
-        if (!MakeWinRTDevice(device, impl->winrtDevice)) { delete impl; return false; }
+        if (!MakeWinRTDevice(device, impl->winrtDevice)) { return false; }
+        device->GetImmediateContext(impl->context.GetAddressOf());
+        if (!impl->context) { return false; }
 
         try {
             auto interopFactory = winrt::get_activation_factory<WGC::GraphicsCaptureItem,
@@ -71,10 +78,10 @@ namespace DesktopOverlay {
             HRESULT hr = interopFactory->CreateForWindow(
                 window, winrt::guid_of<WGC::GraphicsCaptureItem>(),
                 reinterpret_cast<void**>(winrt::put_abi(impl->item)));
-            if (FAILED(hr) || !impl->item) { delete impl; return false; }
+            if (FAILED(hr) || !impl->item) { return false; }
 
             impl->lastSize = impl->item.Size();
-            if (impl->lastSize.Width <= 0 || impl->lastSize.Height <= 0) { delete impl; return false; }
+            if (impl->lastSize.Width <= 0 || impl->lastSize.Height <= 0) { return false; }
 
             impl->framePool = WGC::Direct3D11CaptureFramePool::CreateFreeThreaded(
                 impl->winrtDevice, WGDX::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, impl->lastSize);
@@ -87,11 +94,20 @@ namespace DesktopOverlay {
             try { impl->session.IsCursorCaptureEnabled(false); } catch (...) {}
             try { impl->session.IsBorderRequired(false); } catch (...) {}
 
-            impl->closedToken = impl->item.Closed([impl](auto&&, auto&&) { impl->closed = true; });
+            // The handler holds only a weak_ptr: if Stop() destroys the
+            // Impl while this event is in flight, lock() fails and the
+            // handler touches nothing (the old raw capture was a
+            // use-after-free). Revoking the token in Stop() is still done
+            // first; this is the backstop for the race window.
+            std::weak_ptr<Impl> weakImpl = impl;
+            impl->closedToken = impl->item.Closed([weakImpl](auto&&, auto&&) {
+                if (auto locked = weakImpl.lock()) {
+                    locked->closed.store(true);
+                }
+            });
 
             impl->session.StartCapture();
         } catch (...) {
-            delete impl;
             return false;
         }
 
@@ -110,9 +126,12 @@ namespace DesktopOverlay {
                 if (m_Impl->session) m_Impl->session.Close();
                 if (m_Impl->framePool) m_Impl->framePool.Close();
             } catch (...) {}
-            delete m_Impl;
-            m_Impl = nullptr;
+            // shared_ptr: any Closed handler still in flight holds a
+            // weak_ptr only, so dropping our last strong reference here
+            // cannot free memory out from under it.
+            m_Impl.reset();
         }
+        m_CopySRV.Reset();
         m_CopyTexture.Reset();
         m_Device.Reset();
         m_Window = nullptr;
@@ -120,12 +139,26 @@ namespace DesktopOverlay {
         m_Width = m_Height = 0;
     }
 
+    ID3D11ShaderResourceView* WgcWindowCapture::GetFrameSRV() {
+        if (!m_CopyTexture) return nullptr;
+        if (m_CopySRV) return m_CopySRV.Get();
+
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+        srvDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvDesc.Texture2D.MipLevels = 1;
+        if (FAILED(m_Device->CreateShaderResourceView(m_CopyTexture.Get(), &srvDesc, &m_CopySRV))) {
+            return nullptr;
+        }
+        return m_CopySRV.Get();
+    }
+
     bool WgcWindowCapture::AcquireFrame(ID3D11Texture2D** outTexture) {
         if (!outTexture) return false;
         *outTexture = nullptr;
         if (!m_Active || !m_Impl) return false;
 
-        if (m_Impl->closed || !IsWindow(m_Window)) {
+        if (m_Impl->closed.load() || !IsWindow(m_Window)) {
             m_WindowGone = true;
             return false;
         }
@@ -167,14 +200,14 @@ namespace DesktopOverlay {
             copyDesc.Usage = D3D11_USAGE_DEFAULT;
             copyDesc.CPUAccessFlags = 0;
             m_CopyTexture.Reset();
+            m_CopySRV.Reset(); // the cached view belonged to the old texture
             if (FAILED(m_Device->CreateTexture2D(&copyDesc, nullptr, &m_CopyTexture))) return false;
             m_Width = desc.Width;
             m_Height = desc.Height;
         }
 
-        ComPtr<ID3D11DeviceContext> ctx;
-        m_Device->GetImmediateContext(&ctx);
-        ctx->CopyResource(m_CopyTexture.Get(), srcTex.Get());
+        // Immediate context cached at Start, not re-queried every frame.
+        m_Impl->context->CopyResource(m_CopyTexture.Get(), srcTex.Get());
 
         *outTexture = m_CopyTexture.Get();
         (*outTexture)->AddRef();

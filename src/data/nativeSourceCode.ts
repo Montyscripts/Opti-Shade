@@ -20,7 +20,6 @@ import shaderPipelineCpp from '../../native-windows/src/ShaderPipeline.cpp?raw';
 import overlayWindowCpp from '../../native-windows/src/OverlayWindow.cpp?raw';
 import hotkeyManagerCpp from '../../native-windows/src/HotkeyManager.cpp?raw';
 import profileManagerCpp from '../../native-windows/src/ProfileManager.cpp?raw';
-import cubeLutParserCpp from '../../native-windows/src/CubeLutParser.cpp?raw';
 import profilerCpp from '../../native-windows/src/Profiler.cpp?raw';
 
 import appH from '../../native-windows/include/App.h?raw';
@@ -31,14 +30,12 @@ import shaderPipelineH from '../../native-windows/include/ShaderPipeline.h?raw';
 import overlayWindowH from '../../native-windows/include/OverlayWindow.h?raw';
 import hotkeyManagerH from '../../native-windows/include/HotkeyManager.h?raw';
 import profileManagerH from '../../native-windows/include/ProfileManager.h?raw';
-import cubeLutParserH from '../../native-windows/include/CubeLutParser.h?raw';
 import profilerH from '../../native-windows/include/Profiler.h?raw';
 
 import commonHlsli from '../../native-windows/shaders/Common.hlsli?raw';
 import adaptiveSharpenPS from '../../native-windows/shaders/AdaptiveSharpenPS.hlsl?raw';
 import clarityPS from '../../native-windows/shaders/ClarityPS.hlsl?raw';
 import colorGradingPS from '../../native-windows/shaders/ColorGradingPS.hlsl?raw';
-import lut3DPS from '../../native-windows/shaders/Lut3DPS.hlsl?raw';
 import defaultProfilesJson from '../../native-windows/config/default_profiles.json?raw';
 
 export interface NativeFile {
@@ -184,13 +181,6 @@ export const NATIVE_FILES: NativeFile[] = [
     content: profileManagerCpp
   },
   {
-    path: 'native-windows/src/CubeLutParser.cpp',
-    name: 'CubeLutParser.cpp',
-    category: 'Core C++',
-    language: 'cpp',
-    content: cubeLutParserCpp
-  },
-  {
     path: 'native-windows/src/Profiler.cpp',
     name: 'Profiler.cpp',
     category: 'Core C++',
@@ -254,13 +244,6 @@ export const NATIVE_FILES: NativeFile[] = [
     content: profileManagerH
   },
   {
-    path: 'native-windows/include/CubeLutParser.h',
-    name: 'CubeLutParser.h',
-    category: 'Headers',
-    language: 'cpp',
-    content: cubeLutParserH
-  },
-  {
     path: 'native-windows/include/Profiler.h',
     name: 'Profiler.h',
     category: 'Headers',
@@ -294,13 +277,6 @@ export const NATIVE_FILES: NativeFile[] = [
     category: 'HLSL Shaders',
     language: 'hlsl',
     content: colorGradingPS
-  },
-  {
-    path: 'native-windows/shaders/Lut3DPS.hlsl',
-    name: 'Lut3DPS.hlsl',
-    category: 'HLSL Shaders',
-    language: 'hlsl',
-    content: lut3DPS
   },
   {
     path: 'native-windows/config/default_profiles.json',

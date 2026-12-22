@@ -34,7 +34,6 @@ namespace DesktopOverlay {
         void PrevProfile();
 
         const Profile& GetActiveProfile() const;
-        void UpdateActiveProfileSettings(const EffectSettings& settings);
         void AddCustomProfile(const Profile& profile);
 
     private:

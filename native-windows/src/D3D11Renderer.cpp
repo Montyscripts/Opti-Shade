@@ -5,6 +5,8 @@
 
 #include "../include/D3D11Renderer.h"
 
+#include <cstdio>
+
 namespace DesktopOverlay {
 
     D3D11Renderer::D3D11Renderer() {}
@@ -13,12 +15,19 @@ namespace DesktopOverlay {
         Shutdown();
     }
 
-    bool D3D11Renderer::Initialize(HWND outputHwnd, uint32_t width, uint32_t height, bool enableHdr) {
+    bool D3D11Renderer::Initialize(HWND outputHwnd, uint32_t width, uint32_t height) {
         m_Hwnd = outputHwnd;
         m_Width = width;
         m_Height = height;
-        m_IsHdr = enableHdr;
-        m_BackBufferFormat = m_IsHdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+        // HDR *output* is not available here by design, so there is no
+        // enableHdr parameter anymore: SetColorSpace1 needs a flip-model
+        // swap chain, and flip-model is not supported on the layered
+        // click-through overlay window (see CreateDeviceAndSwapChain).
+        // HDR *capture* still works — the capture layer detects a linear
+        // scRGB desktop and the colour pass converts it to sRGB before it
+        // lands in this 8-bit back buffer (sourceIsLinear).
+        m_IsHdr = false;
+        m_BackBufferFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
 
         if (!CreateDeviceAndSwapChain(outputHwnd)) return false;
         if (!CreateRenderTargets(width, height)) return false;
@@ -94,13 +103,27 @@ namespace DesktopOverlay {
         m_Device = baseDevice;
         m_Context = baseContext;
 
-        // DXGI Factory
+        // DXGI Factory — every call in this chain used to be unchecked, so
+        // a failure dereferenced a null factory and crashed startup instead
+        // of failing cleanly. Check each step and abort init gracefully.
         ComPtr<IDXGIDevice> dxgiDevice;
-        m_Device.As(&dxgiDevice);
+        hr = m_Device.As(&dxgiDevice);
+        if (FAILED(hr) || !dxgiDevice) {
+            OutputDebugStringW(L"[OptiShade] D3D11 device has no IDXGIDevice interface; aborting init.\n");
+            return false;
+        }
         ComPtr<IDXGIAdapter> dxgiAdapter;
-        dxgiDevice->GetAdapter(&dxgiAdapter);
+        hr = dxgiDevice->GetAdapter(&dxgiAdapter);
+        if (FAILED(hr) || !dxgiAdapter) {
+            OutputDebugStringW(L"[OptiShade] IDXGIDevice::GetAdapter failed; aborting init.\n");
+            return false;
+        }
         ComPtr<IDXGIFactory2> dxgiFactory;
-        dxgiAdapter->GetParent(IID_PPV_ARGS(&dxgiFactory));
+        hr = dxgiAdapter->GetParent(IID_PPV_ARGS(&dxgiFactory));
+        if (FAILED(hr) || !dxgiFactory) {
+            OutputDebugStringW(L"[OptiShade] IDXGIAdapter::GetParent(IDXGIFactory2) failed; aborting init.\n");
+            return false;
+        }
 
         // Bit-blt model swap chain.
         //
@@ -138,17 +161,9 @@ namespace DesktopOverlay {
             &m_SwapChain
         );
 
-        if (FAILED(hr)) return false;
-
-        // Configure Color Space for HDR if active. NOTE: SetColorSpace1 needs a
-        // flip-model swap chain, so HDR output is not available with the
-        // layered click-through overlay. App passes enableHdr=false, so this
-        // block is currently unused.
-        if (m_IsHdr) {
-            ComPtr<IDXGISwapChain3> swapChain3;
-            if (SUCCEEDED(m_SwapChain.As(&swapChain3))) {
-                swapChain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709); // scRGB linear FP16
-            }
+        if (FAILED(hr) || !m_SwapChain) {
+            OutputDebugStringW(L"[OptiShade] CreateSwapChainForHwnd failed; aborting init.\n");
+            return false;
         }
 
         return true;
@@ -207,6 +222,20 @@ namespace DesktopOverlay {
     bool D3D11Renderer::ResizeBuffers(uint32_t width, uint32_t height) {
         if (width == m_Width && height == m_Height) return true;
 
+        // Unbind the render targets BEFORE resizing: ResizeBuffers fails
+        // while any of them is still bound to the output-merger stage, and
+        // the old code reset the ComPtrs (releasing the views) without
+        // unbinding first.
+        if (m_Context) {
+            ID3D11RenderTargetView* nullRTV = nullptr;
+            m_Context->OMSetRenderTargets(1, &nullRTV, nullptr);
+            ID3D11ShaderResourceView* nullSRV = nullptr;
+            m_Context->PSSetShaderResources(0, 1, &nullSRV);
+        }
+
+        const uint32_t oldWidth = m_Width;
+        const uint32_t oldHeight = m_Height;
+
         m_BackBufferRTV.Reset();
         m_PingSRV.Reset();
         m_PingRTV.Reset();
@@ -216,21 +245,58 @@ namespace DesktopOverlay {
         m_PongTexture.Reset();
 
         HRESULT hr = m_SwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
-        if (FAILED(hr)) return false;
+        if (FAILED(hr)) {
+            // Recovery: keep the OLD dimensions recorded so the caller's
+            // size check sees a mismatch next frame and retries the resize
+            // instead of silently presenting a black screen forever.
+            m_Width = oldWidth;
+            m_Height = oldHeight;
+            OutputDebugStringW(L"[OptiShade] ResizeBuffers failed; will retry on the next frame.\n");
+            return false;
+        }
 
-        return CreateRenderTargets(width, height);
+        if (!CreateRenderTargets(width, height)) {
+            m_Width = oldWidth;
+            m_Height = oldHeight;
+            OutputDebugStringW(L"[OptiShade] CreateRenderTargets failed after resize; will retry on the next frame.\n");
+            return false;
+        }
+        return true;
     }
 
     void D3D11Renderer::BeginFrame() {
         m_Context->RSSetViewports(1, &m_Viewport);
     }
 
-    void D3D11Renderer::EndFrame(bool vsync) {
+    bool D3D11Renderer::EndFrame(bool vsync) {
         // Bit-blt windowed presentation: DWM composes the result, so there is
         // no tearing to opt into. DXGI_PRESENT_ALLOW_TEARING is invalid here
         // and would make Present() fail with DXGI_ERROR_INVALID_CALL.
         UINT syncInterval = vsync ? 1 : 0;
-        m_SwapChain->Present(syncInterval, 0);
+        HRESULT hr = m_SwapChain->Present(syncInterval, 0);
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+            hr == DXGI_ERROR_DEVICE_HUNG) {
+            // A removed device used to be silently ignored, so the overlay
+            // kept presenting into a dead device forever. Report it so the
+            // app can recreate the device (App::RecoverDevice).
+            m_DeviceRemoved = true;
+            if (m_Device) {
+                HRESULT reason = m_Device->GetDeviceRemovedReason();
+                wchar_t buf[128];
+                swprintf_s(buf, L"[OptiShade] D3D11 device removed (reason 0x%08X); recreating.\n",
+                           static_cast<unsigned>(reason));
+                OutputDebugStringW(buf);
+            } else {
+                OutputDebugStringW(L"[OptiShade] D3D11 device removed; recreating.\n");
+            }
+            return false;
+        }
+        if (FAILED(hr)) {
+            OutputDebugStringW(L"[OptiShade] Present failed (transient); continuing.\n");
+            return true;
+        }
+        m_DeviceRemoved = false;
+        return true;
     }
 
 } // namespace DesktopOverlay

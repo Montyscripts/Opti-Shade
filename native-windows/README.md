@@ -2,7 +2,7 @@
 
 A high-performance, 100% offline, hardware-accelerated real-time visual enhancement overlay built with **C++20**, **Direct3D 11 / DXGI**, and **HLSL Shaders**.
 
-Unlike legacy gamma ramp tweaks or color tint windows, this real engine captures the live desktop frame via DXGI Desktop Duplication directly into GPU VRAM and applies AMD Contrast-Adaptive Sharpening (CAS), filmic S-curves, 3D LUTs, and debanding directly to screen pixels with sub-millisecond latency.
+Unlike legacy gamma ramp tweaks or color tint windows, this real engine captures the live desktop frame via DXGI Desktop Duplication directly into GPU VRAM and applies AMD Contrast-Adaptive Sharpening (CAS), filmic S-curves, local tone mapping, skin-aware structure enhancement, and debanding directly to screen pixels with sub-millisecond latency.
 
 ---
 
@@ -93,3 +93,21 @@ When launched via `overlay.bat`, connected displays are automatically enumerated
 ## Legacy C# Fallback
 
 The legacy C# implementation (`engine/WindowsOverlay.cs`) remains available in `overlay.bat` via option `[F]`, but is strictly classified as a **limited fallback**. It cannot apply real GPU pixel sharpening and is only provided for machines without a C++ development environment.
+
+---
+
+## Remote-Desktop Visibility — Status Note (Honest)
+
+The remote-window capture code (Windows.Graphics.Capture path: `include/WgcWindowCapture.h`, `src/WgcWindowCapture.cpp`, `App::SetRemoteWindowTarget()` / `App::ProcessFrameWindowMode()`, the `remoteWindowHwnd` control-channel field, `winrt::init_apartment()` in `main.cpp`, and the `windowsapp.lib` link in `CMakeLists.txt`) was **written but has never been compiled or tested on a Windows machine**. There was no Windows/MSVC machine available where it was produced, so it could not be built or run. Do not assume it just works.
+
+**Why the overlay was invisible remotely:** `OverlayWindow::Create()` calls `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`, which hides the window from every capture API — screen recorders, OBS, *and* Remote Desktop / AnyDesk / Parsec. The exclusion exists to stop the local overlay capturing its own output (an infinite, flickering mirror).
+
+**What the new code is supposed to do (once it compiles):** capture one window via Windows.Graphics.Capture, resize the overlay to exactly that window's rect, and only then lift the exclusion via `OverlayWindow::SetCaptureVisible(true)`, so a remote viewer sees the enhanced window with no feedback loop. Whole-screen mode stays local-only — there is no safe way to make a full-screen capture remote-visible without the mirror-loop problem. OptiShade's floating "Remote view" control (bottom-right) has a second dropdown for this: "Enhance: whole screen" vs. a specific window.
+
+**If it does not compile, the most likely causes, in order:**
+1. `<winrt/...>` headers not found — needs the "C++/WinRT" component or a Windows 10 SDK 10.0.19041.0 or newer (Desktop development with C++ workload covers the SDK; make sure a recent SDK version is selected).
+2. `windowsapp.lib` not found — same SDK requirement as above.
+3. A specific line failing with an "undeclared identifier" or similar — paste the exact error text and the line number; this is new, hand-written code and the fastest way to fix it is the real compiler output.
+
+**Build fix log:**
+- 2026-10-01: first build attempt failed with `'SizeInt32': is not a member of 'winrt::Windows::Foundation'`. Cause: `SizeInt32` lives in `winrt::Windows::Graphics`, not `Windows::Foundation`. That one wrong namespace also cascaded into the "lastSize is not a member" and "CreateFreeThreaded does not take 3 arguments" errors below it in the same log. Fixed in `WgcWindowCapture.cpp`: changed the type to `winrt::Windows::Graphics::SizeInt32` and added `#include <winrt/Windows.Graphics.h>`. Still not recompiled on a real Windows machine since — please rebuild and send the next log if anything else comes up.

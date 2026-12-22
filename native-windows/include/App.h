@@ -69,6 +69,14 @@ namespace DesktopOverlay {
         void PollControlChannel();
         void PublishStatus(bool force);
         const EffectSettings& CurrentSettings() const;
+        // Recreates the D3D device + pipeline after Present reports the
+        // device removed. Returns false when recreation itself fails (the
+        // caller then retries after a cooldown instead of spinning).
+        bool RecoverDevice();
+        // Seconds since the FPS window started; falls back to GetTickCount64
+        // when QueryPerformanceFrequency failed at startup (fix: the old
+        // code divided by the frequency unconditionally).
+        double SecondsSinceWindowStart(LARGE_INTEGER nowQpc) const;
 
         HINSTANCE m_HInstance = nullptr;
         bool m_IsRunning = false;
@@ -99,9 +107,17 @@ namespace DesktopOverlay {
         // Frame statistics
         LARGE_INTEGER m_QpcFrequency = {};
         LARGE_INTEGER m_FpsWindowStart = {};
+        ULONGLONG m_FpsWindowStartTick = 0; // GetTickCount64 fallback when QPC is unavailable
         uint32_t m_FramesInWindow = 0;
         float m_MeasuredFps = 0.0f;
         ULONGLONG m_LastStatusTick = 0;
+
+        // Frame pacing (fix: the loop used to present unbounded): target
+        // interval for one frame, from the target monitor's refresh rate
+        // (60 Hz fallback). Enforced in Run() by sleeping the remainder.
+        double m_TargetFrameIntervalMs = 1000.0 / 60.0;
+        // Last device-recovery attempt, for the retry cooldown.
+        ULONGLONG m_LastDeviceRecoveryTick = 0;
 
         uint32_t m_Width = 1920;
         uint32_t m_Height = 1080;

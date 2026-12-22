@@ -49,13 +49,24 @@ function run(cmd, args) {
   });
 }
 
+let lastTasklistAt = 0;
+let lastTasklistText = '';
+
 async function detectRemote() {
   if (process.platform !== 'win32') return false;
   if (/^rdp-/i.test(process.env.SESSIONNAME || '')) return true;
   // Someone RDP'd into this (already running) session after OptiShade started.
   const sessions = await run('query', ['session']);
   if (/rdp-tcp#\d+\s+\S*\s+\d+\s+(active|activ)/i.test(sessions) || /\brdp-tcp#\d+.*\bactive\b/i.test(sessions)) return true;
-  const tasks = (await run('tasklist', ['/fo', 'csv', '/nh'])).toLowerCase();
+  // tasklist spawns a child process: cache it for 30 s. Remote-control apps
+  // do not appear and disappear within seconds, so re-spawning it on every
+  // poll was pure overhead (two child processes every 3 s, forever).
+  const now = Date.now();
+  if (now - lastTasklistAt > 30000) {
+    lastTasklistText = (await run('tasklist', ['/fo', 'csv', '/nh'])).toLowerCase();
+    lastTasklistAt = now;
+  }
+  const tasks = lastTasklistText;
   return REMOTE_PROCS.some((p) => tasks.includes('"' + p) || tasks.includes(p + '"'));
 }
 
@@ -95,7 +106,10 @@ function register({ ipcMain, app, getWindow, notify, controlDir }) {
     if (m === 'auto' || m === 'visible' || m === 'hidden') { mode = m; saveMode(); await refresh(); apply(true); }
     return snapshot();
   });
-  timer = setInterval(refresh, 3000);
+  // 10 s poll: remote sessions and remote-control apps do not appear and
+  // disappear within seconds, and every poll spawns child processes (see
+  // detectRemote's tasklist cache), so 3 s was pure overhead.
+  timer = setInterval(refresh, 10000);
   app.on('before-quit', () => { if (timer) clearInterval(timer); });
   return { start: refresh, apply };
 }

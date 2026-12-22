@@ -12,32 +12,34 @@ interface DiagnosticsPanelProps {
   measuredGpuMs: number;
 }
 
+// Static reference table: hoisted out of the component so it isn't rebuilt
+// on every render.
+const BENCHMARK_DATA = {
+  '1080p': [
+    { mode: 'EASU + Color + CAS + Bloom', gpuMs: 0.28, fps: 3570, vramMB: 18, status: 'Ultra-Fast' },
+    { mode: 'Bicubic + Color + CAS', gpuMs: 0.22, fps: 4540, vramMB: 16, status: 'Zero-Overhead' },
+    { mode: 'Lanczos-3 + Full Pipeline', gpuMs: 0.35, fps: 2850, vramMB: 22, status: 'High-Fidelity' },
+    { mode: 'Photometric Depth Stop Overlay', gpuMs: 0.18, fps: 5500, vramMB: 14, status: 'Optics Analysis' }
+  ],
+  '1440p': [
+    { mode: 'EASU + Color + CAS + Bloom', gpuMs: 0.45, fps: 2220, vramMB: 32, status: 'Ultra-Fast' },
+    { mode: 'Bicubic + Color + CAS', gpuMs: 0.36, fps: 2770, vramMB: 28, status: 'Zero-Overhead' },
+    { mode: 'Lanczos-3 + Full Pipeline', gpuMs: 0.58, fps: 1720, vramMB: 38, status: 'High-Fidelity' },
+    { mode: 'Photometric Depth Stop Overlay', gpuMs: 0.29, fps: 3440, vramMB: 24, status: 'Optics Analysis' }
+  ],
+  '4K': [
+    { mode: 'EASU + Color + CAS + Bloom', gpuMs: 0.88, fps: 1130, vramMB: 68, status: 'Ultra-Fast' },
+    { mode: 'Bicubic + Color + CAS', gpuMs: 0.72, fps: 1380, vramMB: 60, status: 'Zero-Overhead' },
+    { mode: 'Lanczos-3 + Full Pipeline', gpuMs: 1.15, fps: 870, vramMB: 84, status: 'High-Fidelity' },
+    { mode: 'Photometric Depth Stop Overlay', gpuMs: 0.52, fps: 1920, vramMB: 52, status: 'Optics Analysis' }
+  ]
+};
+
 export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
   measuredFps,
   measuredGpuMs
 }) => {
   const [benchmarkRes, setBenchmarkRes] = useState<'1080p' | '1440p' | '4K'>('1440p');
-
-  const benchmarkData = {
-    '1080p': [
-      { mode: 'EASU + Color + CAS + Bloom', gpuMs: 0.28, fps: 3570, vramMB: 18, status: 'Ultra-Fast' },
-      { mode: 'Bicubic + Color + CAS', gpuMs: 0.22, fps: 4540, vramMB: 16, status: 'Zero-Overhead' },
-      { mode: 'Lanczos-3 + Full Pipeline', gpuMs: 0.35, fps: 2850, vramMB: 22, status: 'High-Fidelity' },
-      { mode: 'Photometric Depth Stop Overlay', gpuMs: 0.18, fps: 5500, vramMB: 14, status: 'Optics Analysis' }
-    ],
-    '1440p': [
-      { mode: 'EASU + Color + CAS + Bloom', gpuMs: 0.45, fps: 2220, vramMB: 32, status: 'Ultra-Fast' },
-      { mode: 'Bicubic + Color + CAS', gpuMs: 0.36, fps: 2770, vramMB: 28, status: 'Zero-Overhead' },
-      { mode: 'Lanczos-3 + Full Pipeline', gpuMs: 0.58, fps: 1720, vramMB: 38, status: 'High-Fidelity' },
-      { mode: 'Photometric Depth Stop Overlay', gpuMs: 0.29, fps: 3440, vramMB: 24, status: 'Optics Analysis' }
-    ],
-    '4K': [
-      { mode: 'EASU + Color + CAS + Bloom', gpuMs: 0.88, fps: 1130, vramMB: 68, status: 'Ultra-Fast' },
-      { mode: 'Bicubic + Color + CAS', gpuMs: 0.72, fps: 1380, vramMB: 60, status: 'Zero-Overhead' },
-      { mode: 'Lanczos-3 + Full Pipeline', gpuMs: 1.15, fps: 870, vramMB: 84, status: 'High-Fidelity' },
-      { mode: 'Photometric Depth Stop Overlay', gpuMs: 0.52, fps: 1920, vramMB: 52, status: 'Optics Analysis' }
-    ]
-  };
 
   return (
     <div className="flex flex-col gap-6 text-zinc-100">
@@ -94,7 +96,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
             </h3>
           </div>
           <span className="text-xs font-mono text-[#00ff66] font-bold bg-[#00ff66]/10 border border-[#00ff66]/30 px-2.5 py-1 rounded-full shadow-[0_0_8px_rgba(0,255,102,0.15)]">
-            Total: 0.52 ms
+            Total: {(measuredGpuMs + 0.14).toFixed(2)} ms
           </span>
         </div>
 
@@ -180,7 +182,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.04] font-mono text-xs">
-              {benchmarkData[benchmarkRes].map((row, i) => (
+              {BENCHMARK_DATA[benchmarkRes].map((row, i) => (
                 <tr key={i} className="hover:bg-white/[0.02] transition-colors">
                   <td className="py-2.5 px-3 font-medium text-white">{row.mode}</td>
                   <td className="py-2.5 px-3 text-[#00ff66] font-semibold">{row.gpuMs} ms</td>

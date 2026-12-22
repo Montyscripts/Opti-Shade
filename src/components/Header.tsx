@@ -2,30 +2,19 @@ import React from 'react';
 import {
   Zap,
   Sliders,
-  BarChart3,
   Code2,
   Settings
 } from 'lucide-react';
-import { ProcessingMode } from '../types';
 
 interface HeaderProps {
-  activeTab: 'viewport' | 'profiles' | 'diagnostics' | 'code';
-  setActiveTab: (tab: 'viewport' | 'profiles' | 'diagnostics' | 'code') => void;
-  enhancementEnabled?: boolean;
-  onToggleEnhancement?: () => void;
-  processingMode?: ProcessingMode;
-  onSelectProcessingMode?: (mode: ProcessingMode) => void;
-  onOpenHotkeyModal: () => void;
+  activeTab: 'viewport' | 'profiles' | 'code';
+  setActiveTab: (tab: 'viewport' | 'profiles' | 'code') => void;
   onOpenSettingsModal?: () => void;
-  onDownloadProjectZip?: () => void;
-  isZipping?: boolean;
-  onExit?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
-  onOpenHotkeyModal,
   onOpenSettingsModal
 }) => {
   return (
@@ -33,9 +22,6 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 relative">
         {/* Left: OptiShade Brand */}
         <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 z-10">
-          <div className="w-8 h-8 rounded-xl bg-[#00ff66]/15 border border-[#00ff66]/35 flex items-center justify-center text-[#00ff66] shadow-[0_0_15px_rgba(0,255,102,0.3)] shrink-0">
-            <Zap className="w-4 h-4 fill-[#00ff66]/20 text-[#00ff66]" />
-          </div>
           <div className="flex items-center">
             <h1 className="text-base font-bold tracking-tight text-white font-display">
               OptiShade
@@ -71,18 +57,6 @@ export const Header: React.FC<HeaderProps> = ({
               <span>Profiles</span>
             </button>
             <button
-              id="tab-diagnostics"
-              onClick={() => setActiveTab('diagnostics')}
-              className={`flex items-center gap-2 px-3.5 h-7 rounded-lg text-xs font-medium transition-all ${
-                activeTab === 'diagnostics'
-                  ? 'bg-[#00ff66]/15 text-[#00ff66] shadow-sm border border-[#00ff66]/30'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03] border border-transparent'
-              }`}
-            >
-              <BarChart3 className={`w-3.5 h-3.5 ${activeTab === 'diagnostics' ? 'text-[#00ff66]' : 'text-zinc-500'}`} />
-              <span>Telemetry</span>
-            </button>
-            <button
               id="tab-code"
               onClick={() => setActiveTab('code')}
               className={`flex items-center gap-2 px-3.5 h-7 rounded-lg text-xs font-medium transition-all ${
@@ -102,7 +76,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Settings Button */}
           <button
             id="btn-settings"
-            onClick={onOpenSettingsModal || onOpenHotkeyModal}
+            onClick={onOpenSettingsModal}
             title="Hardware Acceleration Settings & Engine Configuration"
             className="h-9 flex items-center gap-2 px-3.5 text-xs text-zinc-200 hover:text-[#00ff66] bg-[#0b0e16]/80 hover:bg-[#00ff66]/10 rounded-xl border border-white/[0.08] hover:border-[#00ff66]/30 transition-all font-medium shadow-sm active:scale-95 group"
           >
@@ -131,15 +105,6 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Zap className="w-3.5 h-3.5" />
           <span>Profiles</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('diagnostics')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${
-            activeTab === 'diagnostics' ? 'bg-[#00ff66]/15 text-[#00ff66]' : 'text-zinc-400'
-          }`}
-        >
-          <BarChart3 className="w-3.5 h-3.5" />
-          <span>Telemetry</span>
         </button>
         <button
           onClick={() => setActiveTab('code')}

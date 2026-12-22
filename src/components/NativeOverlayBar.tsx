@@ -52,6 +52,7 @@ interface NativeOverlayBarProps {
   activeProfileId: string;
   onSelectProfile: (profile: EnhancementProfile) => void;
   onNotify?: (message: string) => void;
+  onEnhancementEnabledChange?: (enabled: boolean) => void;
 }
 
 /**
@@ -66,7 +67,8 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
   profiles,
   activeProfileId,
   onSelectProfile,
-  onNotify
+  onNotify,
+  onEnhancementEnabledChange
 }) => {
   const supported = isNativeOverlaySupported();
   const status = useNativeOverlayStatus();
@@ -227,7 +229,9 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
       const current = selectedMonitor ?? status.monitor ?? 0;
       const sorted = [...status.monitors].sort((a, b) => a.index - b.index);
       const pos = sorted.findIndex((m) => m.index === current);
-      const nextPos = (pos + direction + sorted.length) % sorted.length;
+      // If the current monitor is gone (unplugged / not in the list), fall
+      // back to the first monitor instead of wrapping from index -1.
+      const nextPos = pos === -1 ? 0 : (pos + direction + sorted.length) % sorted.length;
       switchToMonitor(sorted[nextPos].index, true);
     },
     [status.monitors, selectedMonitor, status.monitor, switchToMonitor]
@@ -237,31 +241,47 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
     setBusy(true);
     setError(null);
 
-    // Shared preset mode covers EVERY connected monitor at once.
-    // Per-monitor mode still starts on primary; cycle to move the single overlay.
-    const result = await startNativeOverlay(params, {
-      enabled: enhancementEnabled,
-      mode: processingMode,
-      coverAll: presetScope === 'shared'
-    });
-    setBusy(false);
+    try {
+      // Shared preset mode covers EVERY connected monitor at once.
+      // Per-monitor mode still starts on primary; cycle to move the single overlay.
+      // One button, one meaning: starting the overlay IS turning the
+      // enhancement on. Sync the app-level flag so every surface agrees.
+      const result = await startNativeOverlay(params, {
+        enabled: true,
+        mode: processingMode,
+        coverAll: presetScope === 'shared'
+      });
 
-    if (!result.ok) {
-      setError(result.error || 'Failed to start the overlay engine.');
-      return;
+      if (!result.ok) {
+        setError(result.error || 'Failed to start the overlay engine.');
+        return;
+      }
+      onEnhancementEnabledChange?.(true);
+      onNotify?.(
+        presetScope === 'shared'
+          ? 'Overlay running on all screens with the same preset.'
+          : 'Overlay running. Cycle screens with Ctrl+Alt+M; each can use its own preset.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start the overlay engine.');
+    } finally {
+      // Always clear the busy state, even when start throws — otherwise the
+      // button stays disabled forever.
+      setBusy(false);
     }
-    onNotify?.(
-      presetScope === 'shared'
-        ? 'Overlay running on all screens with the same preset.'
-        : 'Overlay running. Cycle screens with Ctrl+Alt+M; each can use its own preset.'
-    );
   };
 
   const handleStop = async () => {
     setBusy(true);
-    await stopNativeOverlay();
-    setBusy(false);
-    onNotify?.('Native GPU overlay stopped. Display restored.');
+    try {
+      await stopNativeOverlay();
+      onEnhancementEnabledChange?.(false);
+      onNotify?.('Native GPU overlay stopped. Display restored.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to stop the overlay engine.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleMonitorChange = (index: number) => {
@@ -269,21 +289,22 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
   };
 
   const toggleScope = () => {
-    setPresetScope((prev) => {
-      const next: PresetScope = prev === 'shared' ? 'per_monitor' : 'shared';
-      if (next === 'per_monitor' && selectedMonitor !== null) {
-        setMonitorProfiles((mp) => ({
-          ...mp,
-          [String(selectedMonitor)]: activeProfileId
-        }));
-        onNotify?.(
-          'Per-monitor presets on. Each screen remembers its own profile. Cycle with Ctrl+Alt+M.'
-        );
-      } else {
-        onNotify?.('Shared preset on. All screens use the same active profile.');
-      }
-      return next;
-    });
+    const next: PresetScope = presetScope === 'shared' ? 'per_monitor' : 'shared';
+    setPresetScope(next);
+    // Side effects live here, outside the state updater: updaters must stay
+    // pure (StrictMode double-invokes them, which would double-notify and
+    // double-write the per-monitor map).
+    if (next === 'per_monitor' && selectedMonitor !== null) {
+      setMonitorProfiles((mp) => ({
+        ...mp,
+        [String(selectedMonitor)]: activeProfileId
+      }));
+      onNotify?.(
+        'Per-monitor presets on. Each screen remembers its own profile. Cycle with Ctrl+Alt+M.'
+      );
+    } else {
+      onNotify?.('Shared preset on. All screens use the same active profile.');
+    }
   };
 
   if (!supported) {
@@ -291,7 +312,7 @@ export const NativeOverlayBar: React.FC<NativeOverlayBarProps> = ({
       <div className="flex items-center gap-2.5 px-4 py-3 rounded-xl border border-zinc-800 bg-[#0a0d13] text-zinc-500 text-xs">
         <MonitorPlay className="w-4 h-4 shrink-0" />
         <span>
-          Running in a browser tab: only the in-app preview is available. Launch OptiShade with{' '}
+          Running in a browser tab: the native overlay is unavailable. Launch OptiShade with{' '}
           <code className="text-zinc-300">npm start</code> to enhance your actual screen.
         </span>
       </div>

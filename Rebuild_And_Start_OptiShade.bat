@@ -90,9 +90,11 @@ echo       [WARN] Could not confirm the Visual Studio C++ build tools. The build
 echo.
 echo [3/6] Checking the npm packages ^(Electron, Vite, React, ...^)...
 
-:: Some copies of package.json have lost their dependency list. Put it back if so
-:: (nothing is overwritten if the list is already there).
-node -e "const fs=require('fs');const f='package.json';const p=JSON.parse(fs.readFileSync(f,'utf8'));const need={dependencies:{'jszip':'^3.10.2','lucide-react':'^1.47.0','react':'^19.3.0','react-dom':'^19.3.0','vite':'^8.3.0'},devDependencies:{'@tailwindcss/vite':'^4.3.3','@vitejs/plugin-react':'^6.1.1','electron':'^44.4.2'}};let changed=false;for(const sec of Object.keys(need)){p[sec]=p[sec]||{};for(const [k,v] of Object.entries(need[sec])){if(!p[sec][k]){p[sec][k]=v;changed=true;}}}if(changed){fs.writeFileSync(f,JSON.stringify(p,null,2)+'\n');console.log('      package.json was missing its dependency list - restored it.');}"
+:: package.json is the single source of truth for dependency versions. If it
+:: has lost its dependency list, fail loudly instead of silently rewriting it
+:: with hardcoded versions that drift out of date (the old snippet did
+:: exactly that, pinning stale versions over the real ones).
+node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const missing=[];for(const sec of ['dependencies','devDependencies']){if(!p[sec]||Object.keys(p[sec]).length===0)missing.push(sec);}if(missing.length){console.error('      package.json is missing its '+missing.join(' and ')+' list - fix package.json instead of guessing versions.');process.exit(1);}"
 if errorlevel 1 goto err_npm
 
 set "NEED_NPM=0"
@@ -127,8 +129,7 @@ echo       This takes a few minutes. Wait for the [SUCCESS] message.
 echo.
 if exist "native-windows\build" rmdir /s /q "native-windows\build" >nul 2>&1
 if exist "%ENGINE%" goto err_locked
-:: build.bat ends with "pause"; feeding it an empty line lets it finish by itself
-echo.| call "native-windows\build.bat"
+call "native-windows\build.bat"
 cd /d "%ROOT%"
 title OptiShade - Rebuild and Start
 if not exist "%ENGINE%" goto err_build
@@ -166,10 +167,13 @@ echo              If the OptiShade window stays blank, look at the "OptiShade We
 :: [6/6] Start the OptiShade app
 :: ============================================================================
 echo.
-echo [6/6] Starting OptiShade ^(npm start^)...
+echo [6/6] Building the web UI and starting OptiShade ^(npm run build, then npm start^)...
+echo       The app loads the production build from dist/; the build step makes sure it is current.
 echo       The OptiShade window will appear in a moment. Keep THIS window open while you use it.
 echo.
 set "ELECTRON_RUN_AS_NODE="
+call npm run build
+if errorlevel 1 goto err_npm
 call npm start
 echo.
 echo OptiShade was closed. The "OptiShade Web Server" window is still open - close it when you are done.

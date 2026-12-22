@@ -45,8 +45,16 @@ export const SaveProfileModal: React.FC<SaveProfileModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (mode === 'update' && activeProfile && onUpdateActive) {
-      onUpdateActive(activeProfile.id);
+    if (mode === 'update' && activeProfile) {
+      // Update the existing profile in place. If the update handler is absent
+      // (e.g. this modal is used standalone), fall back to saving under the
+      // same name — the create handler updates an existing profile of that
+      // name instead of adding a duplicate.
+      if (onUpdateActive) {
+        onUpdateActive(activeProfile.id);
+      } else {
+        onSave(activeProfile.name, activeProfile.description, activeProfile.category);
+      }
       onClose();
       return;
     }

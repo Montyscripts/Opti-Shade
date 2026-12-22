@@ -19,7 +19,6 @@ set(SOURCES
     src/OverlayWindow.cpp
     src/HotkeyManager.cpp
     src/ProfileManager.cpp
-    src/CubeLutParser.cpp
     src/Profiler.cpp
     src/ControlChannel.cpp
     src/WgcWindowCapture.cpp  # remote-desktop fix: single-window capture (additive)
@@ -34,11 +33,42 @@ set(HEADERS
     include/OverlayWindow.h
     include/HotkeyManager.h
     include/ProfileManager.h
-    include/CubeLutParser.h
     include/Profiler.h
     include/ControlChannel.h
     include/WgcWindowCapture.h  # remote-desktop fix (additive)
 )
+
+# Shader-agreement checks (configure time, no extra tooling):
+# the engine has TWO copies of the shaders — embedded strings in
+# src/ShaderPipeline.cpp and on-disk files in shaders/ (copied next to the
+# exe at build time). They must agree on the constant-buffer layout and on
+# the HDR linear-to-sRGB path, or one path silently renders wrong. The
+# checks below fail the configure if either side loses the shared pieces.
+# (A third copy used to live at repo-root shaders/; it drifted stale and
+# was deleted. build.bat still xcopy's the shaders to the repo root after
+# a build — remove that step there, or the stale copy comes back.)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../shaders)
+    message(WARNING "Stale repo-root shaders/ exists; the canonical shaders are native-windows/shaders/ — delete the root copy (and the xcopy step in build.bat that recreates it).")
+endif()
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/ShaderPipeline.cpp SHADER_PIPELINE_SRC)
+foreach(_marker LinearToSRGB g_SourceIsLinear g_ReservedLut0)
+    string(FIND "${SHADER_PIPELINE_SRC}" "${_marker}" _pos)
+    if(_pos EQUAL -1)
+        message(FATAL_ERROR "Shader drift: src/ShaderPipeline.cpp is missing '${_marker}' — embedded and on-disk shaders disagree. Fix the embedded copy before building.")
+    endif()
+endforeach()
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ColorGradingPS.hlsl COLOR_PS_SRC)
+foreach(_marker LinearToSRGB g_SourceIsLinear)
+    string(FIND "${COLOR_PS_SRC}" "${_marker}" _pos)
+    if(_pos EQUAL -1)
+        message(FATAL_ERROR "Shader drift: shaders/ColorGradingPS.hlsl is missing '${_marker}' — embedded and on-disk shaders disagree.")
+    endif()
+endforeach()
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/shaders/Common.hlsli COMMON_HLSLI_SRC)
+string(FIND "${COMMON_HLSLI_SRC}" "g_SourceIsLinear" _pos)
+if(_pos EQUAL -1)
+    message(FATAL_ERROR "Shader drift: shaders/Common.hlsli is missing 'g_SourceIsLinear'.")
+endif()
 
 add_executable(DesktopVisualEnhanceOverlay WIN32 ${SOURCES} ${HEADERS})
 

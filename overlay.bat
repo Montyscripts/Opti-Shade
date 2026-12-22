@@ -25,9 +25,18 @@ echo.
 taskkill /F /IM WindowsOverlay.exe >nul 2>&1
 taskkill /F /IM DesktopVisualEnhanceOverlay.exe >nul 2>&1
 
-:: 3. Determine PID of this launcher script so child overlay can auto-terminate on close
+:: 3. PID of THIS launcher (the cmd.exe running this script) so the engine's
+:: parent-PID watchdog points at a live process. The old code captured $pid
+:: of a short-lived PowerShell helper, which exits immediately and leaves the
+:: watchdog watching a dead process. A helper's parent IS this cmd.exe, so
+:: ask PowerShell for its own parent process ID instead.
+:: If the PID cannot be determined, --parent-pid is omitted (watchdog off)
+:: rather than pointing the engine at a dead process.
 set BATCH_PID=0
-for /f %%i in ('powershell -NoProfile -Command "$pid" 2^>nul') do set BATCH_PID=%%i
+for /f %%i in ('powershell -NoProfile -Command "$me=[System.Diagnostics.Process]::GetCurrentProcess().Id; (Get-CimInstance Win32_Process -Filter $('ProcessId=' + $me)).ParentProcessId" 2^>nul') do set BATCH_PID=%%i
+set "PARENT_ARG="
+if not "%BATCH_PID%"=="0" set "PARENT_ARG=--parent-pid %BATCH_PID%"
+if "%BATCH_PID%"=="0" echo [WARN] Could not determine the launcher PID; the engine's parent-PID watchdog will be disabled for this run.
 
 :: 4. Prioritize the REAL Direct3D 11 C++ Engine
 :check_engines
@@ -37,11 +46,11 @@ set IS_REAL_D3D11=0
 if exist "native-windows\build\Release\DesktopVisualEnhanceOverlay.exe" (
     set "OVERLAY_EXE=native-windows\build\Release\DesktopVisualEnhanceOverlay.exe"
     set IS_REAL_D3D11=1
+) else if exist "native-windows\DesktopVisualEnhanceOverlay.exe" (
+    set "OVERLAY_EXE=native-windows\DesktopVisualEnhanceOverlay.exe"
+    set IS_REAL_D3D11=1
 ) else if exist "build\Release\DesktopVisualEnhanceOverlay.exe" (
     set "OVERLAY_EXE=build\Release\DesktopVisualEnhanceOverlay.exe"
-    set IS_REAL_D3D11=1
-) else if exist "DesktopVisualEnhanceOverlay.exe" (
-    set "OVERLAY_EXE=DesktopVisualEnhanceOverlay.exe"
     set IS_REAL_D3D11=1
 )
 
@@ -60,8 +69,8 @@ echo  directly to pixels with full game and application visibility.
 echo.
 echo  DesktopVisualEnhanceOverlay.exe was not found in:
 echo    * native-windows\build\Release\DesktopVisualEnhanceOverlay.exe
+echo    * native-windows\DesktopVisualEnhanceOverlay.exe
 echo    * build\Release\DesktopVisualEnhanceOverlay.exe
-echo    * DesktopVisualEnhanceOverlay.exe
 echo ==============================================================================
 echo  CHOOSE AN OPTION:
 echo.
@@ -118,12 +127,12 @@ if exist "native-windows\build\Release\DesktopVisualEnhanceOverlay.exe" (
     set "OVERLAY_EXE=native-windows\build\Release\DesktopVisualEnhanceOverlay.exe"
     set IS_REAL_D3D11=1
     goto prepare_launch
-) else if exist "build\Release\DesktopVisualEnhanceOverlay.exe" (
-    set "OVERLAY_EXE=build\Release\DesktopVisualEnhanceOverlay.exe"
+) else if exist "native-windows\DesktopVisualEnhanceOverlay.exe" (
+    set "OVERLAY_EXE=native-windows\DesktopVisualEnhanceOverlay.exe"
     set IS_REAL_D3D11=1
     goto prepare_launch
-) else if exist "DesktopVisualEnhanceOverlay.exe" (
-    set "OVERLAY_EXE=DesktopVisualEnhanceOverlay.exe"
+) else if exist "build\Release\DesktopVisualEnhanceOverlay.exe" (
+    set "OVERLAY_EXE=build\Release\DesktopVisualEnhanceOverlay.exe"
     set IS_REAL_D3D11=1
     goto prepare_launch
 )
@@ -257,12 +266,12 @@ if "!IS_REAL_D3D11!"=="1" (
     echo ==============================================================================
     echo  Binary     : !OVERLAY_EXE!
     echo  Technology : DXGI Desktop Duplication + Direct3D 11 Compute / Shaders
-    echo  Features   : Contrast-Adaptive Sharpening (CAS) + Filmic Color Grading + 3D LUT
-    echo  Quality    : Full GPU Pixel Enhancement (100%% Visible on all Games and Apps)
+    echo  Features   : Contrast-Adaptive Sharpening ^(CAS^) + Filmic Color Grading
+    echo  Quality    : Full GPU Pixel Enhancement ^(100%% Visible on all Games and Apps^)
     echo ==============================================================================
 ) else (
     echo ==============================================================================
-    echo  [ACTIVE ENGINE: LIMITED C# FALLBACK (LOW QUALITY)]
+    echo  [ACTIVE ENGINE: LIMITED C# FALLBACK ^(LOW QUALITY^)]
     echo ==============================================================================
     echo  Binary     : !OVERLAY_EXE!
     echo  Notice     : GPU Gamma Ramp mode only. Run native-windows\build.bat for real D3D11.
@@ -270,7 +279,7 @@ if "!IS_REAL_D3D11!"=="1" (
 )
 
 echo [LAUNCH] Starting overlay engine...
-start "" "%OVERLAY_EXE%" --parent-pid %BATCH_PID% %TARGET_MON_ARG% %TARGET_PROFILE_ARG%
+start "" "%OVERLAY_EXE%" %PARENT_ARG% %TARGET_MON_ARG% %TARGET_PROFILE_ARG%
 
 echo.
 echo ==============================================================================
@@ -280,7 +289,7 @@ echo.
 echo  GLOBAL KEYBOARD SHORTCUTS:
 echo   * [Ctrl + Alt + E]           : Toggle enhancement ON / OFF instantly
 echo   * [Ctrl + Alt + Right/Left]  : Cycle next / previous profile (1-9)
-echo   * [Ctrl + Alt + R]           : Reset to Default Balanced preset
+echo   * [Ctrl + Alt + R]           : Reset to HDR Dynamic Expand preset
 echo   * [Ctrl + Alt + Q]           : QUIT Overlay ^& restore desktop cleanly
 echo   * [Ctrl + Alt + Esc]         : Emergency disable
 echo.
@@ -317,57 +326,81 @@ call "native-windows\build.bat"
 goto check_engines
 
 :apply_p1
-echo profile:0 > "%~dp0overlay_command.txt"
+call :write_profile 0
 echo [ACTIVE] [Profile 1] HDR Dynamic Expand applied.
 goto wait_loop
 
 :apply_p2
-echo profile:1 > "%~dp0overlay_command.txt"
+call :write_profile 1
 echo [ACTIVE] [Profile 2] Cinema 4K applied.
 goto wait_loop
 
 :apply_p3
-echo profile:2 > "%~dp0overlay_command.txt"
-echo [ACTIVE] [Profile 3] Tactical Game applied.
+call :write_profile 2
+echo [ACTIVE] [Profile 3] Default Balanced applied.
 goto wait_loop
 
 :apply_p4
-echo profile:3 > "%~dp0overlay_command.txt"
-echo [ACTIVE] [Profile 4] Violence Clarity applied.
+call :write_profile 3
+echo [ACTIVE] [Profile 4] Tactical Game applied.
 goto wait_loop
 
 :apply_p5
-echo profile:4 > "%~dp0overlay_command.txt"
+call :write_profile 4
 echo [ACTIVE] [Profile 5] Anime & Cel-Shaded applied.
 goto wait_loop
 
 :apply_p6
-echo profile:6 > "%~dp0overlay_command.txt"
+call :write_profile 5
 echo [ACTIVE] [Profile 6] Night Reading applied.
 goto wait_loop
 
 :apply_p7
-echo profile:7 > "%~dp0overlay_command.txt"
+call :write_profile 6
 echo [ACTIVE] [Profile 7] High Clarity applied.
 goto wait_loop
 
 :apply_p8
-echo profile:8 > "%~dp0overlay_command.txt"
+call :write_profile 7
 echo [ACTIVE] [Profile 8] Natural Faithful applied.
 goto wait_loop
 
 :apply_p9
-echo profile:9 > "%~dp0overlay_command.txt"
+call :write_profile 8
 echo [ACTIVE] [Profile 9] Custom Profile applied.
 goto wait_loop
 
+:: Write a profile selection where the engine actually reads it.
+:: %1 = profile index, 0-based (key N selects index N-1, so keys 1-9 map to
+:: indices 0-8; the old code wrote 6-9 for keys 6-9, leaving Night Reading
+:: unreachable and key 9 out of range).
+::   - C++ engine: %LOCALAPPDATA%\OptiShade\command.ini, the file its
+::     ControlChannel polls (verified in native-windows/src/ControlChannel.cpp).
+::     Written as a key=value line, preserving any settings already in the
+::     file instead of truncating it.
+::   - Legacy C# fallback: overlay_command.txt next to this launcher, in the
+::     "profile:N" form that fallback watches for.
+:write_profile
+set "OPTISHADE_CMD_DIR=%LOCALAPPDATA%\OptiShade"
+if not defined LOCALAPPDATA set "OPTISHADE_CMD_DIR=%TEMP%\OptiShade"
+if not exist "%OPTISHADE_CMD_DIR%" mkdir "%OPTISHADE_CMD_DIR%" >nul 2>&1
+powershell -NoProfile -Command "$f='%OPTISHADE_CMD_DIR%\command.ini'; $lines=@(); if (Test-Path $f) { $lines=@(Get-Content $f | Where-Object { $_ -notmatch '^\s*profile\s*=' }) }; $lines+='profile=%~1'; Set-Content -Path $f -Value $lines -Encoding ASCII" >nul 2>&1
+echo profile:%~1 > "%~dp0overlay_command.txt"
+goto :eof
+
 :do_restore
 echo [INFO] Restoring all displays...
+set "RESTORED=0"
 if exist "WindowsOverlay.exe" (
     "WindowsOverlay.exe" --restore
+    set "RESTORED=1"
 )
 taskkill /F /IM DesktopVisualEnhanceOverlay.exe >nul 2>&1
-echo [OK] Displays restored to standard factory calibration.
+if "%RESTORED%"=="1" (
+    echo [OK] Displays restored to standard factory calibration.
+) else (
+    echo [WARN] No restore ran: the C# fallback ^(WindowsOverlay.exe^) is not present, so there was no gamma ramp to restore. The D3D11 engine was stopped above; if it had changed any display state, restart it and quit it cleanly with Ctrl+Alt+Q.
+)
 echo.
 echo Press any key to close this window...
 pause >nul
@@ -382,9 +415,12 @@ taskkill /F /IM csc.exe >nul 2>&1
 taskkill /F /IM cvtres.exe >nul 2>&1
 if exist "WindowsOverlay.exe" (
     "WindowsOverlay.exe" --restore >nul 2>&1
+    echo [OK] Overlay closed cleanly.
+    echo [OK] All displays restored cleanly.
+) else (
+    echo [OK] Overlay closed cleanly.
+    echo [WARN] No display restore ran: the C# fallback ^(WindowsOverlay.exe^) is not present, so there was no gamma ramp to restore.
 )
-echo [OK] Overlay closed cleanly.
-echo [OK] All displays restored cleanly.
 echo Goodbye!
 echo.
 echo Press any key to close this window...

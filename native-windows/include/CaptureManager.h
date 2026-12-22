@@ -50,6 +50,12 @@ namespace DesktopOverlay {
         bool IsHdr() const { return m_IsHdr; }
         bool IsReady() const { return m_DeskDupl != nullptr; }
 
+        // Shader-resource view for the shared capture texture, created once
+        // and reused across frames (the old code created a fresh SRV via
+        // CreateShaderResourceView on every presented frame). Valid only
+        // after a successful AcquireFrame; owned by this manager.
+        ID3D11ShaderResourceView* GetFrameSRV();
+
     private:
         bool InitDesktopDuplication(uint32_t adapterIndex, uint32_t outputIndex);
         void ResetDuplication();
@@ -60,6 +66,7 @@ namespace DesktopOverlay {
         ComPtr<IDXGIOutputDuplication> m_DeskDupl;
         ComPtr<ID3D11Texture2D>     m_SharedGpuTexture;
         ComPtr<ID3D11Texture2D>     m_AcquiredDesktopImage;
+        ComPtr<ID3D11ShaderResourceView> m_FrameSRV; // cached view of m_SharedGpuTexture
 
         uint32_t m_Width = 0;          // capture texture size
         uint32_t m_Height = 0;

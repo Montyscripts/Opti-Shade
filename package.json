@@ -1,22 +1,71 @@
 {
-  "name": "optishade",
-  "version": "1.0.0",
-  "type": "module",
-  "main": "main.cjs",
-  "scripts": {
-    "dev": "vite --port 3000",
-    "start": "electron ."
-  },
   "dependencies": {
     "jszip": "^3.10.2",
-    "lucide-react": "^1.47.0",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "vite": "^8.3.0"
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
-    "@vitejs/plugin-react": "^6.1.1",
-    "electron": "^44.4.2"
-  }
+    "@eslint/js": "^10.0.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "eslint": "^10.17.0",
+    "typescript": "^5.9.2",
+    "vite": "^8.4.4",
+    "electron-builder": "^26.0.0"
+  },
+  "main": "main.cjs",
+  "name": "optishade",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite --port 3000",
+    "lint": "eslint main.cjs preload.cjs remote-view.cjs remote-view-preload.cjs",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit",
+    "check:settings": "node scripts/check-settings-trace.mjs",
+    "dist": "electron-builder --win"
+  },
+  "type": "module",
+  "version": "1.0.1",
+  "build": {
+    "appId": "com.montyscripts.optishade",
+    "productName": "Opti-Shade",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "remote-view.cjs",
+      "remote-view-preload.cjs",
+      "dist/**",
+      "package.json",
+      "assets/**"
+    ],
+    "extraResources": [
+      {
+        "from": "engine",
+        "to": "engine",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "artifactName": "Opti-Shade-Setup-${version}.${ext}",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Opti-Shade",
+      "include": "installer.nsh"
+    }
+  },
+  "description": "Real-time, offline GPU desktop visual enhancement overlay for Windows (D3D11 engine + Electron control panel).",
+  "author": "MontyScripts"
 }

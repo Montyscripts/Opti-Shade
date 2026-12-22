@@ -39,6 +39,11 @@ namespace DesktopOverlay {
         // Shade's "Remote view" window picker.
         bool hasRemoteWindow = false;
         unsigned long long remoteWindowHwnd = 0;
+
+        // Launcher profile selection: key N (1-9) writes profile=N-1.
+        // Applied by App via ProfileManager; out-of-range indices are ignored.
+        bool hasProfile = false;
+        int profileIndex = -1;
     };
 
     class ControlChannel {
@@ -47,7 +52,11 @@ namespace DesktopOverlay {
         bool Initialize(const std::wstring& overrideDir);
 
         // Returns true only when a NEW command file has been written since last read.
-        bool Poll(LiveCommand& out, uint32_t minIntervalMs = 40);
+        // `currentSettings` seeds the result: the command file only carries
+        // the keys the UI changed, so starting from library defaults here
+        // used to silently reset every untouched slider (sharpen, clarity,
+        // vignette, ...) to its default on every single-key change.
+        bool Poll(LiveCommand& out, const EffectSettings& currentSettings, uint32_t minIntervalMs = 40);
 
         // Atomic status publish (written to .tmp then renamed).
         void WriteStatus(const std::string& utf8Text);

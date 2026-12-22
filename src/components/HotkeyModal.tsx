@@ -1,13 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Keyboard,
   Monitor,
   ShieldCheck,
-  MousePointer,
-  Terminal
+  MousePointer
 } from 'lucide-react';
 import { HotkeyConfig } from '../types';
+import { loadClickThrough, loadSelectedMonitor, saveMonitorSettings } from '../utils/monitorSettings';
 
 interface HotkeyModalProps {
   isOpen: boolean;
@@ -23,14 +23,26 @@ export const HotkeyModal: React.FC<HotkeyModalProps> = ({
   onSaveHotkeys
 }) => {
   const [config, setConfig] = useState<HotkeyConfig>(hotkeys);
-  const [selectedMonitor, setSelectedMonitor] = useState<number>(0);
-  const [clickThrough, setClickThrough] = useState<boolean>(true);
+  const [selectedMonitor, setSelectedMonitor] = useState<number>(loadSelectedMonitor);
+  const [clickThrough, setClickThrough] = useState<boolean>(loadClickThrough);
+
+  // Refresh local state whenever the modal opens: the SettingsModal may have
+  // saved newer hotkeys since this modal last rendered, and editing a stale
+  // snapshot would silently overwrite that save.
+  useEffect(() => {
+    if (isOpen) {
+      setConfig(hotkeys);
+      setSelectedMonitor(loadSelectedMonitor());
+      setClickThrough(loadClickThrough());
+    }
+  }, [isOpen, hotkeys]);
 
   if (!isOpen) return null;
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveHotkeys(config);
+    saveMonitorSettings(selectedMonitor, clickThrough);
     onClose();
   };
 

@@ -19,6 +19,9 @@ float4 main(VS_Output input) : SV_TARGET
         color = LinearToSRGB(color);
     }
 
+    // Kept for the master Intensity blend at the end of the pass.
+    float3 origColor = color;
+
     if (abs(g_Exposure) > 0.001)
     {
         color *= exp2(g_Exposure);
@@ -106,6 +109,21 @@ float4 main(VS_Output input) : SV_TARGET
         color = lerp(color, mpCurve, g_MidtonePunch * 0.8);
     }
 
+    // HDR Tone: filmic curve with a soft highlight shoulder — the
+    // "HDR-style" reshaping of light without any HDR metadata involved.
+    if (g_HdrTone > 0.001)
+    {
+        color = lerp(color, FilmicTone(color), g_HdrTone);
+    }
+
+    // Skin Warmth: warm (or cool) only the pixels that look like skin.
+    if (abs(g_SkinWarmth) > 0.001)
+    {
+        float skin = SkinMask(saturate(color));
+        float3 warm = color * float3(1.0 + g_SkinWarmth * 0.12, 1.0, 1.0 - g_SkinWarmth * 0.10);
+        color = lerp(color, warm, skin);
+    }
+
     if (g_VignetteIntensity > 0.01)
     {
         float2 dist = (uv - 0.5) * float2(g_Resolution.x / max(g_Resolution.y, 1.0), 1.0);
@@ -124,6 +142,15 @@ float4 main(VS_Output input) : SV_TARGET
     {
         float noise = frac(sin(dot(uv * g_Resolution, float2(12.9898, 78.233))) * 43758.5453);
         color += (noise - 0.5) * (g_FilmGrainIntensity * 0.08);
+    }
+
+    // Master Intensity: blend the whole graded result back toward the
+    // untouched source. (In multi-pass mode the clarity/sharpen strengths
+    // are pre-scaled by the same factor on upload, so this stays a true
+    // master control across the whole pipeline.)
+    if (g_Intensity < 0.999)
+    {
+        color = lerp(origColor, color, g_Intensity);
     }
 
     return float4(saturate(color), 1.0);

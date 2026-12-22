@@ -20,11 +20,19 @@ export const NativeCodeViewer: React.FC<NativeCodeViewerProps> = ({
 }) => {
   const [selectedFile, setSelectedFile] = useState<NativeFile>(NATIVE_FILES[0]);
   const [copied, setCopied] = useState<boolean>(false);
+  const [copyFailed, setCopyFailed] = useState<boolean>(false);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(selectedFile.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(selectedFile.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard access can be denied (permissions, insecure context):
+      // report the real failure instead of claiming success.
+      setCopyFailed(true);
+      setTimeout(() => setCopyFailed(false), 2000);
+    }
   };
 
   const categories = ['Run Scripts', 'Web Studio', 'Build & Packaging', 'Core C++', 'Headers', 'HLSL Shaders', 'Config'] as const;
@@ -129,6 +137,11 @@ export const NativeCodeViewer: React.FC<NativeCodeViewerProps> = ({
                 <>
                   <Check className="w-3.5 h-3.5 text-[#00ff66] stroke-[2.5]" />
                   <span className="text-[#00ff66] font-bold">Copied!</span>
+                </>
+              ) : copyFailed ? (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-red-400" />
+                  <span className="text-red-400 font-bold">Copy failed</span>
                 </>
               ) : (
                 <>

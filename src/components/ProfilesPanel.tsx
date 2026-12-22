@@ -9,7 +9,7 @@ import {
   Eye,
   Layers
 } from 'lucide-react';
-import { EnhancementProfile, ShaderParameters } from '../types';
+import { EnhancementProfile } from '../types';
 
 interface ProfilesPanelProps {
   profiles: EnhancementProfile[];
@@ -19,7 +19,6 @@ interface ProfilesPanelProps {
   onDeleteProfile: (id: string) => void;
   onExportProfiles: () => void;
   onImportProfiles: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  currentParams: ShaderParameters;
 }
 
 export const ProfilesPanel: React.FC<ProfilesPanelProps> = ({
@@ -29,8 +28,7 @@ export const ProfilesPanel: React.FC<ProfilesPanelProps> = ({
   onCreateProfile,
   onDeleteProfile,
   onExportProfiles,
-  onImportProfiles,
-  currentParams: _currentParams
+  onImportProfiles
 }) => {
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
   const [newName, setNewName] = useState<string>('');
@@ -142,7 +140,7 @@ export const ProfilesPanel: React.FC<ProfilesPanelProps> = ({
                 </div>
 
                 <h3 className="text-sm font-semibold text-white group-hover:text-[#00ff66] transition-colors font-display">
-                  {profile.id === 'hdr_enhancement' ? 'HDR Dynamic Expand Default' : profile.name}
+                  {profile.name}
                 </h3>
                 <p className="text-xs text-zinc-400 mt-1 leading-relaxed line-clamp-3">
                   {profile.description}
@@ -165,17 +163,6 @@ export const ProfilesPanel: React.FC<ProfilesPanelProps> = ({
                 {params.saturation !== 0 && (
                   <span className="bg-white/[0.03] text-[#00ff66] border border-[#00ff66]/30 px-2 py-0.5 rounded-md">
                     Sat {params.saturation > 0 ? `+${params.saturation}` : params.saturation}%
-                  </span>
-                )}
-                {params.lutEnabled && (
-                  <span className="bg-white/[0.03] text-pink-300 border border-pink-500/25 px-2 py-0.5 rounded-md flex items-center gap-1">
-                    <Layers className="w-2.5 h-2.5" />
-                    3D LUT
-                  </span>
-                )}
-                {params.bloomEnabled && (
-                  <span className="bg-white/[0.03] text-[#00ff66] border border-[#00ff66]/30 px-2 py-0.5 rounded-md">
-                    Bloom {params.bloomIntensity}%
                   </span>
                 )}
               </div>
@@ -208,7 +195,7 @@ export const ProfilesPanel: React.FC<ProfilesPanelProps> = ({
                 <label className="text-zinc-300 font-medium block mb-1.5">Category</label>
                 <select
                   value={newCat}
-                  onChange={(e) => setNewCat(e.target.value as any)}
+                  onChange={(e) => setNewCat(e.target.value as EnhancementProfile['category'])}
                   className="w-full bg-[#07080d] border border-white/[0.08] rounded-xl p-2.5 text-zinc-100 outline-none focus:border-[#00ff66] transition-colors"
                 >
                   <option value="General">General</option>

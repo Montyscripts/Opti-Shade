@@ -4,9 +4,9 @@ import { RemoteViewToggle } from './components/RemoteViewToggle';
 import { ViewportComparison } from './components/ViewportComparison';
 import { ParameterControls } from './components/ParameterControls';
 import { ProfilesPanel } from './components/ProfilesPanel';
-import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { NativeCodeViewer } from './components/NativeCodeViewer';
 import { NativeOverlayBar } from './components/NativeOverlayBar';
+import { useNativeOverlayStatus } from './utils/nativeOverlay';
 import { HotkeyModal } from './components/HotkeyModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SaveProfileModal } from './components/SaveProfileModal';
@@ -21,9 +21,26 @@ import {
 import { DEFAULT_PROFILES, DEFAULT_SHADER_PARAMS } from './data/defaultProfiles';
 import { downloadNativeProjectZip } from './utils/zipExport';
 
+interface ChromeWebviewWindow {
+  chrome?: { webview?: { postMessage: (message: string) => void } };
+}
+
+// Best-effort message to the WebView2 host (no-op in a plain browser tab).
+function postToWebview(payload: unknown): void {
+  const webview = (window as unknown as ChromeWebviewWindow).chrome?.webview;
+  if (!webview) return;
+  try {
+    webview.postMessage(JSON.stringify(payload));
+  } catch (err) {
+    console.warn('WebView2 postMessage failed:', err);
+  }
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'viewport' | 'profiles' | 'diagnostics' | 'code'>('viewport');
+  const [activeTab, setActiveTab] = useState<'viewport' | 'profiles' | 'code'>('viewport');
   const [enhancementEnabled, setEnhancementEnabled] = useState<boolean>(true);
+  const overlayStatus = useNativeOverlayStatus();
+  const overlayRunning = overlayStatus.processAlive && overlayStatus.running;
   const [processingMode, setProcessingMode] = useState<ProcessingMode>('balanced');
   const [isSaveModalOpen, setIsSaveModalOpen] = useState<boolean>(false);
   const [isExitModalOpen, setIsExitModalOpen] = useState<boolean>(false);
@@ -42,10 +59,16 @@ export default function App() {
       if (saved) {
         const parsed: EnhancementProfile[] = JSON.parse(saved);
         return parsed.map((p) => {
+          // Backfill: profiles saved by older versions lack newer keys
+          // (intensity, localTone, hdrTone, skin*) — start from the
+          // canonical defaults so every slider always has a real value.
+          const backfilled = { ...p, params: { ...DEFAULT_SHADER_PARAMS, ...p.params } };
+          // The HDR built-in was renamed "HDR Pop"; normalize the stale
+          // saved name to canonical.
           if (p.id === 'hdr_enhancement' || p.name.includes('HDR Dynamic')) {
-            return { ...p, name: 'HDR Dynamic Expand Default' };
+            return { ...backfilled, name: 'HDR Pop' };
           }
-          return p;
+          return backfilled;
         });
       }
       return DEFAULT_PROFILES;
@@ -82,8 +105,6 @@ export default function App() {
   const [isHotkeyModalOpen, setIsHotkeyModalOpen] = useState<boolean>(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
   const [settingsModalTab, setSettingsModalTab] = useState<'presets' | 'hardware' | 'hotkeys' | 'engine'>('presets');
-  const [measuredFps, setMeasuredFps] = useState<number>(60);
-  const [measuredGpuMs, setMeasuredGpuMs] = useState<number>(0.38);
   const [isZipping, setIsZipping] = useState<boolean>(false);
 
   // Save profiles to localStorage
@@ -101,7 +122,7 @@ export default function App() {
       const activeTag = (document.activeElement?.tagName || '').toLowerCase();
       const isInput = activeTag === 'input' || activeTag === 'textarea';
 
-      // 'H' key to toggle Hide UI for clean preview
+      // 'H' key to toggle Hide UI for a clean view
       if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.altKey && !isInput) {
         e.preventDefault();
         setIsUiHidden((prev) => !prev);
@@ -143,24 +164,12 @@ export default function App() {
   }, [profiles, activeProfileId, isUiHidden]);
 
   const handleConfirmExit = () => {
-    if ((window as any).chrome?.webview?.postMessage) {
-      try {
-        (window as any).chrome.webview.postMessage(JSON.stringify({ type: 'exit' }));
-      } catch (err) {
-        console.warn('WebView2 postMessage failed:', err);
-      }
-    }
+    postToWebview({ type: 'exit' });
     showToast('Overlay session terminated. Monitor hardware calibrations restored.');
   };
 
   const handleResetGammaOnly = () => {
-    if ((window as any).chrome?.webview?.postMessage) {
-      try {
-        (window as any).chrome.webview.postMessage(JSON.stringify({ type: 'reset' }));
-      } catch (err) {
-        console.warn('WebView2 postMessage failed:', err);
-      }
-    }
+    postToWebview({ type: 'reset' });
     handleResetParams();
     showToast('Display gamma ramps restored to Windows factory calibration.');
   };
@@ -175,7 +184,7 @@ export default function App() {
 
   const handleSelectProfile = (profile: EnhancementProfile) => {
     setActiveProfileId(profile.id);
-    setParams({ ...profile.params });
+    setParams({ ...DEFAULT_SHADER_PARAMS, ...profile.params });
   };
 
   const handleCreateProfile = (
@@ -183,6 +192,20 @@ export default function App() {
     description: string,
     category: 'General' | 'Gaming' | 'Media' | 'Creative'
   ) => {
+    // Saving under the name of an existing profile updates that profile
+    // instead of creating a duplicate with the same name.
+    const normalized = name.trim().toLowerCase();
+    const existing = profiles.find((p) => p.name.trim().toLowerCase() === normalized);
+    if (existing) {
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.id === existing.id ? { ...p, description, category, params: { ...params } } : p
+        )
+      );
+      setActiveProfileId(existing.id);
+      showToast(`Updated existing profile "${existing.name}"!`);
+      return;
+    }
     const newProfile: EnhancementProfile = {
       id: `profile_custom_${Date.now()}`,
       name,
@@ -335,18 +358,10 @@ export default function App() {
           <Header
             activeTab={activeTab}
             setActiveTab={setActiveTab}
-            enhancementEnabled={enhancementEnabled}
-            onToggleEnhancement={() => setEnhancementEnabled(!enhancementEnabled)}
-            processingMode={processingMode}
-            onSelectProcessingMode={setProcessingMode}
-            onOpenHotkeyModal={() => setIsHotkeyModalOpen(true)}
             onOpenSettingsModal={() => {
               setSettingsModalTab('presets');
               setIsSettingsModalOpen(true);
             }}
-            onDownloadProjectZip={handleDownloadProjectZip}
-            isZipping={isZipping}
-            onExit={() => setIsExitModalOpen(true)}
           />
         )}
 
@@ -364,30 +379,22 @@ export default function App() {
                   activeProfileId={activeProfileId}
                   onSelectProfile={handleSelectProfile}
                   onNotify={showToast}
+                  onEnhancementEnabledChange={(v) => setEnhancementEnabled(v)}
                 />
               )}
 
-              {/* Viewport Comparison with Live Shader Preview */}
+              {/* Preset bar + overlay status (the native overlay is the display) */}
               <ViewportComparison
-                params={params}
                 enhancementEnabled={enhancementEnabled}
-                onToggleEnhancement={() => setEnhancementEnabled(!enhancementEnabled)}
+                overlayRunning={overlayRunning}
                 activeProfileId={activeProfileId}
                 profiles={profiles}
                 onSelectProfile={(profileId) => {
                   const target = profiles.find((p) => p.id === profileId);
                   if (target) handleSelectProfile(target);
                 }}
-                onUpdateParams={setParams}
-                onFpsUpdate={(fps, gpuMs) => {
-                  setMeasuredFps(fps);
-                  setMeasuredGpuMs(gpuMs);
-                }}
                 onOpenSaveModal={() => setIsSaveModalOpen(true)}
-                onExportProfile={handleExportActiveProfile}
                 onImportProfile={handleImportProfiles}
-                onUpdateActiveProfile={() => handleUpdateActiveProfile(activeProfileId)}
-                onResetParams={handleResetParams}
                 onOpenSettings={(tab = 'presets') => {
                   setSettingsModalTab(tab);
                   setIsSettingsModalOpen(true);
@@ -423,13 +430,6 @@ export default function App() {
               onDeleteProfile={handleDeleteProfile}
               onExportProfiles={handleExportProfiles}
               onImportProfiles={handleImportProfiles}
-            />
-          )}
-
-          {activeTab === 'diagnostics' && (
-            <DiagnosticsPanel
-              measuredFps={measuredFps}
-              measuredGpuMs={measuredGpuMs}
             />
           )}
 
@@ -486,7 +486,6 @@ export default function App() {
           const target = profiles.find((p) => p.id === profileId);
           if (target) handleSelectProfile(target);
         }}
-        currentParams={params}
         onOpenSaveModal={() => setIsSaveModalOpen(true)}
         onExportProfile={handleExportActiveProfile}
         onImportProfile={handleImportProfiles}

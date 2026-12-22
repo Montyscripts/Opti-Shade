@@ -1,36 +1,3 @@
-::[Bat To Exe Converter]
-::
-::YAwzoRdxOk+EWAnk
-::fBw5plQjdG8=
-::YAwzuBVtJxjWCl3EqQJgSA==
-::ZR4luwNxJguZRRnk
-::Yhs/ulQjdF+5
-::cxAkpRVqdFKZSzk=
-::cBs/ulQjdF+5
-::ZR41oxFsdFKZSDk=
-::eBoioBt6dFKZSDk=
-::cRo6pxp7LAbNWATEpCI=
-::egkzugNsPRvcWATEpCI=
-::dAsiuh18IRvcCxnZtBJQ
-::cRYluBh/LU+EWAnk
-::YxY4rhs+aU+JeA==
-::cxY6rQJ7JhzQF1fEqQJQ
-::ZQ05rAF9IBncCkqN+0xwdVs0
-::ZQ05rAF9IAHYFVzEqQJQ
-::eg0/rx1wNQPfEVWB+kM9LVsJDGQ=
-::fBEirQZwNQPfEVWB+kM9LVsJDGQ=
-::cRolqwZ3JBvQF1fEqQJQ
-::dhA7uBVwLU+EWDk=
-::YQ03rBFzNR3SWATElA==
-::dhAmsQZ3MwfNWATElA==
-::ZQ0/vhVqMQ3MEVWAtB9wSA==
-::Zg8zqx1/OA3MEVWAtB9wSA==
-::dhA7pRFwIByZRRnk
-::Zh4grVQjdCyDJGyX8VAjFDZbQhCbAE+1EbsQ5+n//NaoslkUZ+o+fIrn9aSaKdMb60HhO5M10xo=
-::YB416Ek+ZG8=
-::
-::
-::978f952a14a936cc963da21a135fa983
 @echo off
 setlocal enabledelayedexpansion
 
@@ -44,11 +11,17 @@ echo       OPTISHADE GPU VISUAL OVERLAY - LOCALHOST WEB STUDIO (Port 3000)
 echo ==============================================================================
 echo.
 
-:: 1. Clean up any previous lingering processes on port 3000 to prevent port conflicts
-echo [PORT CHECK] Checking for lingering processes on port 3000...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>&1
-for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr ":3000" ^| findstr "LISTENING"') do taskkill /F /PID %%p >nul 2>&1
-echo [PORT OK] Port 3000 is clear.
+:: 1. Check whether port 3000 is already in use. If it is, WARN ONLY — never
+:: kill whatever holds the port: it may belong to another app entirely, and
+:: killing it could take down someone else's server. If the port is busy the
+:: dev server below will fail to bind and the log will say so.
+echo [PORT CHECK] Checking whether port 3000 is already in use...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$c = New-Object System.Net.Sockets.TcpClient; try { $c.Connect('127.0.0.1', 3000); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
+if %ERRORLEVEL% EQU 0 (
+    echo [WARNING] Something is already listening on port 3000. This launcher will NOT kill it.
+    echo [WARNING] The dev server below will fail to bind until that process is stopped by its owner.
+)
+echo [PORT OK] Port 3000 check done.
 echo.
 
 :: 2. Check if this is the full project or standalone overlay package
@@ -87,8 +60,10 @@ echo [INFO] Dev server logs will be written to: localhost_server.log
 echo [START] OptiShade Localhost Web Studio > localhost_server.log
 echo Date: %DATE% %TIME% >> localhost_server.log
 
-:: Start dev server in managed background process, redirecting stdout/stderr to log
-start "OptiShadeDevServer" /B cmd /c "npm run dev >> localhost_server.log 2>&1"
+:: Start dev server in a managed background process, redirecting stdout/stderr
+:: to the log. Its PID is saved to .dev-server.pid so shutdown kills ONLY
+:: this server (and its child processes), never every node.exe on the machine.
+powershell -NoProfile -Command "$p = Start-Process cmd -ArgumentList '/c npm run dev >> localhost_server.log 2>&1' -WorkingDirectory '%CD%' -WindowStyle Minimized -PassThru; $p.Id | Out-File -FilePath '.dev-server.pid' -Encoding ascii" >nul 2>&1
 
 :: 6. Active polling health-check (up to 15 seconds) to ensure server is online
 echo [CONNECTING] Waiting for server to initialize on http://localhost:3000 ...
@@ -133,7 +108,7 @@ echo   - [B] Reopen Web Studio in Browser (http://localhost:3000)
 echo   - [O] Launch Native Windows Hardware Overlay (overlay.bat)
 echo   - [L] View Live Server Log (localhost_server.log)
 echo   - [R] Reset All Connected Displays to Standard Gamma
-echo   - [Q] Quit and Terminate ALL processes (Dev server, Node, Overlay)
+echo   - [Q] Quit and stop the dev server and overlay started here
 echo.
 echo ==============================================================================
 
@@ -177,11 +152,30 @@ goto control_loop
 echo [INFO] Restoring all displays to standard factory gamma...
 if exist "WindowsOverlay.exe" (
     "WindowsOverlay.exe" --restore
-) else (
-    powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; foreach($s in [System.Windows.Forms.Screen]::AllScreens) { Write-Output ('Restored display ' + $s.DeviceName) }"
+    echo [OK] Displays reset.
+    goto control_loop
 )
-echo [OK] Displays reset.
+:: No C# fallback present, so restore the gamma ramp directly: build an
+:: identity ramp (output = input) and push it with SetDeviceGammaRamp. The
+:: old code only PRINTED "Restored display ..." without changing anything.
+:: Success is reported only if the API call actually returns true.
+call :restore_gamma
+if "%GAMMA_RESULT%"=="OK" (
+    echo [OK] Displays reset.
+) else (
+    echo [FAIL] Could not restore the gamma ramp ^(SetDeviceGammaRamp failed or PowerShell is unavailable^). The display may still use a modified gamma curve; run the C# fallback's --restore, or reboot.
+)
 goto control_loop
+
+:: Real gamma restore via GDI SetDeviceGammaRamp with an identity ramp.
+:: Sets GAMMA_RESULT=OK or GAMMA_RESULT=FAIL. Never prints success itself.
+:restore_gamma
+set "GAMMA_RESULT=FAIL"
+powershell -NoProfile -Command "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class G { [DllImport(\"gdi32.dll\")] public static extern bool SetDeviceGammaRamp(IntPtr h, ushort[] r); [DllImport(\"user32.dll\")] public static extern IntPtr GetDC(IntPtr w); [DllImport(\"user32.dll\")] public static extern int ReleaseDC(IntPtr w, IntPtr h); }'; $r = New-Object ushort[] 768; for ($i=0; $i -lt 256; $i++) { $v = [ushort]($i * 257); $r[$i] = $v; $r[$i+256] = $v; $r[$i+512] = $v; }; $h = [G]::GetDC([IntPtr]::Zero); $ok = [G]::SetDeviceGammaRamp($h, $r); [void][G]::ReleaseDC([IntPtr]::Zero, $h); if ($ok) { Write-Output 'GAMMA_OK' } else { Write-Output 'GAMMA_FAIL' }" > "%TEMP%\optishade_gamma.txt" 2>nul
+findstr /C:"GAMMA_OK" "%TEMP%\optishade_gamma.txt" >nul 2>&1
+if %ERRORLEVEL% EQU 0 set "GAMMA_RESULT=OK"
+del "%TEMP%\optishade_gamma.txt" >nul 2>&1
+goto :eof
 
 :: -----------------------------------------------------------------------------
 :: npm Install Failure Handler
@@ -209,15 +203,12 @@ echo This folder contains the Standalone Native Windows Hardware Overlay.
 echo.
 echo Choose how you would like to run:
 echo   [1] Launch Native Windows Hardware Overlay directly (overlay.bat)
-if exist "serve_localhost.ps1" echo   [2] Run built Web Studio on http://localhost:3000 (Zero setup via PowerShell)
-if exist "dist\index.html" echo   [2] Run built Web Studio on http://localhost:3000 (Zero setup via PowerShell)
 echo   [Q] Exit
 echo.
 
 set STANDALONE_CHOICE=
-set /p STANDALONE_CHOICE="Select an option [1, 2, or Q]: "
+set /p STANDALONE_CHOICE="Select an option [1 or Q]: "
 if /i "%STANDALONE_CHOICE%"=="1" goto launch_overlay_direct
-if /i "%STANDALONE_CHOICE%"=="2" goto run_powershell_server
 if /i "%STANDALONE_CHOICE%"=="q" exit /b 0
 goto standalone_mode
 
@@ -227,19 +218,6 @@ if exist "overlay.bat" (
     exit /b 0
 ) else (
     echo [ERROR] overlay.bat not found.
-    pause
-    exit /b 1
-)
-
-:run_powershell_server
-if exist "serve_localhost.ps1" (
-    echo [INFO] Starting zero-dependency local web server on port 3000...
-    start "OptiShadeWebServer" powershell -NoProfile -ExecutionPolicy Bypass -File serve_localhost.ps1
-    timeout /t 2 /nobreak >nul 2>&1
-    start "" "http://localhost:3000"
-    goto show_menu
-) else (
-    echo [ERROR] serve_localhost.ps1 not found.
     pause
     exit /b 1
 )
@@ -256,16 +234,14 @@ echo The full development server (Vite) requires Node.js to be installed.
 echo.
 echo Available options:
 echo   [1] Launch Native Windows Hardware Overlay directly (Zero setup required!)
-echo   [2] Run lightweight local web server on port 3000 (Uses built-in PowerShell)
-echo   [3] Open https://nodejs.org to download and install Node.js
+echo   [2] Open https://nodejs.org to download and install Node.js
 echo   [Q] Exit
 echo.
 
 set NO_NODE_CHOICE=
-set /p NO_NODE_CHOICE="Select an option [1, 2, 3, or Q]: "
+set /p NO_NODE_CHOICE="Select an option [1, 2, or Q]: "
 if /i "%NO_NODE_CHOICE%"=="1" goto launch_overlay_direct
-if /i "%NO_NODE_CHOICE%"=="2" goto run_powershell_server
-if /i "%NO_NODE_CHOICE%"=="3" (
+if /i "%NO_NODE_CHOICE%"=="2" (
     start "" "https://nodejs.org/"
     echo Opening https://nodejs.org in your browser...
     echo After installing Node.js, reopen run_localhost.bat.
@@ -312,28 +288,39 @@ echo ===========================================================================
 echo [SHUTDOWN] Terminating all Web Studio and Overlay processes...
 echo ==============================================================================
 
-:: 1. Terminate processes listening on port 3000
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>&1
-for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr ":3000" ^| findstr "LISTENING"') do taskkill /F /PID %%p >nul 2>&1
+:: 1. Terminate ONLY the dev server this launcher started (PID saved in
+:: .dev-server.pid). Never kill every process on port 3000 or every
+:: node.exe — those may belong to other apps entirely. /T kills the whole
+:: tree rooted at our server process, so its npm/node children go too.
+if exist ".dev-server.pid" (
+    for /f %%p in (.dev-server.pid) do taskkill /F /T /PID %%p >nul 2>&1
+    del ".dev-server.pid" >nul 2>&1
+    echo [OK] Dev server stopped.
+) else (
+    echo [INFO] No dev-server PID file found; nothing started by this launcher is running.
+)
 
-:: 2. Terminate dev server process
-taskkill /F /IM node.exe /FI "WINDOWTITLE eq OptiShadeDevServer*" >nul 2>&1
-
-:: 3. Terminate overlay executables
+:: 2. Terminate overlay executables (these are OptiShade's own binaries)
 taskkill /F /IM WindowsOverlay.exe >nul 2>&1
 taskkill /F /IM DesktopVisualEnhanceOverlay.exe >nul 2>&1
 taskkill /F /IM csc.exe >nul 2>&1
 taskkill /F /IM cvtres.exe >nul 2>&1
 
-:: 4. Restore display gamma
+:: 3. Restore display gamma
 if exist "WindowsOverlay.exe" (
     "WindowsOverlay.exe" --restore >nul 2>&1
+    echo [OK] All monitor hardware gamma ramps restored.
+) else (
+    call :restore_gamma
+    if "!GAMMA_RESULT!"=="OK" (
+        echo [OK] All monitor hardware gamma ramps restored.
+    ) else (
+        echo [WARN] Could not confirm the gamma ramps were restored ^(no C# fallback present and the direct restore failed^). Reboot if colors look wrong.
+    )
 )
 
-echo [OK] Port 3000 freed.
 echo [OK] All server and overlay processes terminated cleanly.
-echo [OK] All monitor hardware gamma ramps restored.
-echo No background processes remain running on your computer. Goodbye!
+echo No background processes started by this launcher remain running. Goodbye!
 echo.
 timeout /t 2 /nobreak >nul 2>&1
 exit /b 0

@@ -15,7 +15,6 @@ localhost_server.log
 
 # Environment / secrets
 .env*
-!.env.example
 
 # OS / editor cruft
 .DS_Store
@@ -26,12 +25,7 @@ bun.lock
 
 # Coverage
 coverage/
-node_modules/
-native-windows/build/
-dist/
-build/
-*.exe
-*.log
-.env
-custom_profile.json
-bun.lock
+
+# Installer packaging output and staged engine (built locally, never committed)
+release/
+engine/

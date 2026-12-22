@@ -4,39 +4,24 @@
 // Must be named .cjs: package.json sets "type": "module", so a preload.js is
 // treated as an ES module, `require` is undefined, and the whole preload fails
 // silently. That is why the earlier getDisplayMedia override never ran.
+//
+// SECURITY: main.cjs runs this window with nodeIntegration OFF and
+// contextIsolation ON, so NOTHING here may touch `window` directly — a
+// `window.optiShade = ...` assignment in the preload would land in the
+// preload's isolated world and never reach the page. Everything the page
+// needs is exposed through contextBridge.exposeInMainWorld() below, and
+// privileged work stays behind ipcRenderer.invoke() calls.
+//
+// NOTE: there is no in-app preview or screen capture anymore — OptiShade is
+// the control panel for the native overlay, so this preload only bridges the
+// overlay controls and the remote-view surface.
 // ==============================================================================
 
-const { ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
+const { createRemoteViewApi } = require('./remote-view-preload.cjs');
 
 // ---------------------------------------------------------------------------
-// 1. In-app preview capture: route getDisplayMedia through the native picker
-// ---------------------------------------------------------------------------
-if (navigator.mediaDevices) {
-  navigator.mediaDevices.getDisplayMedia = async function () {
-    const selectedId = await ipcRenderer.invoke('SHOW_SOURCE_PICKER');
-    if (!selectedId) {
-      throw new DOMException('User cancelled source selection', 'NotAllowedError');
-    }
-
-    return navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        mandatory: {
-          chromeMediaSource: 'desktop',
-          chromeMediaSourceId: selectedId,
-          minWidth: 1280,
-          maxWidth: 4096,
-          minHeight: 720,
-          maxHeight: 2160,
-          maxFrameRate: 60
-        }
-      }
-    });
-  };
-}
-
-// ---------------------------------------------------------------------------
-// 2. Native D3D11 overlay control surface
+// Native D3D11 overlay control surface
 // ---------------------------------------------------------------------------
 const statusListeners = new Set();
 
@@ -50,19 +35,19 @@ ipcRenderer.on('OVERLAY_STATUS', (_event, status) => {
   });
 });
 
-window.optiShade = {
+contextBridge.exposeInMainWorld('optiShade', {
   isElectron: true,
 
   info: () => ipcRenderer.invoke('OVERLAY_INFO'),
   start: (state) => ipcRenderer.invoke('OVERLAY_START', state || {}),
   stop: () => ipcRenderer.invoke('OVERLAY_STOP'),
   apply: (state) => ipcRenderer.invoke('OVERLAY_APPLY', state || {}),
-  windows: () => ipcRenderer.invoke('OVERLAY_WINDOWS'),  // remote-desktop fix
+  windows: () => ipcRenderer.invoke('OVERLAY_WINDOWS'), // remote-desktop fix
 
   onStatus: (fn) => {
     statusListeners.add(fn);
     return () => statusListeners.delete(fn);
-  }
-};
+  },
 
-require('./remote-view-preload.cjs');
+  remoteView: createRemoteViewApi()
+});

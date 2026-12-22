@@ -29,6 +29,7 @@ namespace DesktopOverlay {
     void CaptureManager::Shutdown() {
         ReleaseFrame();
         ResetDuplication();
+        m_FrameSRV.Reset();
         m_SharedGpuTexture.Reset();
         m_Device.Reset();
         m_Context.Reset();
@@ -47,6 +48,7 @@ namespace DesktopOverlay {
                 return true;
             }
             m_SharedGpuTexture.Reset();
+            m_FrameSRV.Reset(); // the cached view belonged to the old texture
         }
 
         D3D11_TEXTURE2D_DESC texDesc = {};
@@ -125,19 +127,44 @@ namespace DesktopOverlay {
         m_DesktopHeight = static_cast<uint32_t>(outDesc.DesktopCoordinates.bottom - outDesc.DesktopCoordinates.top);
         m_Rotation = outDesc.Rotation;
 
+        // HDR detection: query the output's real colour space instead of
+        // hardcoding SDR. scRGB (linear FP16) and ST2084 desktops deliver
+        // linear-light frames that the colour pass must convert to sRGB
+        // (see ShaderPipeline::Execute, sourceIsLinear). When the query is
+        // unavailable (older DXGI), fall back to SDR — a real queried value,
+        // never an uninitialised or hardcoded guess.
         m_IsHdr = false;
-        m_Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        {
+            ComPtr<IDXGIOutput6> output6;
+            if (SUCCEEDED(dxgiOutput.As(&output6))) {
+                DXGI_OUTPUT_DESC1 desc1 = {};
+                if (SUCCEEDED(output6->GetDesc1(&desc1))) {
+                    m_IsHdr = (desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709) ||
+                              (desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+                }
+            }
+        }
+
+        // An HDR desktop delivers R16G16B16A16_FLOAT frames; an SDR desktop
+        // delivers B8G8R8A8_UNORM. Offer the matching format first so
+        // DuplicateOutput1 hands us frames in the desktop's native format.
+        m_Format = m_IsHdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
 
         auto tryDuplicate = [&](IDXGIOutput* output) -> HRESULT {
             if (!output) return E_POINTER;
             ComPtr<IDXGIOutput5> output5;
             if (SUCCEEDED(output->QueryInterface(IID_PPV_ARGS(&output5)))) {
-                const DXGI_FORMAT supported[] = { DXGI_FORMAT_B8G8R8A8_UNORM };
+                const DXGI_FORMAT supported[] = {
+                    m_Format,
+                    DXGI_FORMAT_B8G8R8A8_UNORM  // fallback: always acceptable
+                };
+                // Do not list the fallback twice when the desktop is SDR.
+                const UINT supportedCount = (m_Format == DXGI_FORMAT_B8G8R8A8_UNORM) ? 1u : 2u;
                 ComPtr<IDXGIOutputDuplication> dupl;
                 HRESULT dhr = output5->DuplicateOutput1(
                     m_Device.Get(),
                     0,
-                    ARRAYSIZE(supported),
+                    supportedCount,
                     supported,
                     &dupl);
                 if (SUCCEEDED(dhr) && dupl) {
@@ -192,7 +219,9 @@ namespace DesktopOverlay {
 
         DXGI_OUTDUPL_DESC duplDesc = {};
         m_DeskDupl->GetDesc(&duplDesc);
-        m_Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        // m_Format stays as selected above from the output colour space
+        // (FP16 for HDR, BGRA8 for SDR); the acquired frame's real format
+        // refines it per frame in AcquireFrame.
         if (duplDesc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED &&
             duplDesc.Rotation != DXGI_MODE_ROTATION_IDENTITY) {
             m_Rotation = duplDesc.Rotation;
@@ -219,9 +248,28 @@ namespace DesktopOverlay {
     }
 
     void CaptureManager::ResetDuplication() {
+        // Release any outstanding frame BEFORE dropping the duplication
+        // interface: releasing after the reset would call ReleaseFrame on
+        // the NEW interface without a matching AcquireNextFrame (and the
+        // old interface would leak an acquired frame).
+        ReleaseFrame();
         if (m_DeskDupl) {
             m_DeskDupl.Reset();
         }
+    }
+
+    ID3D11ShaderResourceView* CaptureManager::GetFrameSRV() {
+        if (!m_SharedGpuTexture) return nullptr;
+        if (m_FrameSRV) return m_FrameSRV.Get();
+
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+        srvDesc.Format = m_Format;
+        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvDesc.Texture2D.MipLevels = 1;
+        if (FAILED(m_Device->CreateShaderResourceView(m_SharedGpuTexture.Get(), &srvDesc, &m_FrameSRV))) {
+            return nullptr;
+        }
+        return m_FrameSRV.Get();
     }
 
     bool CaptureManager::AcquireFrame(ID3D11Texture2D** ppOutTexture, uint32_t timeoutMs) {
@@ -305,6 +353,12 @@ namespace DesktopOverlay {
             ReleaseFrame();
             return false;
         }
+
+        // Ground truth for the shader flag: whether the texture the SRV
+        // will actually sample is linear-light FP16 (HDR desktop) or
+        // gamma-encoded BGRA8 (SDR). This can differ from the colour-space
+        // query at init if the duplication fell back to BGRA8.
+        m_IsHdr = (dstDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT);
 
         m_Context->CopyResource(m_SharedGpuTexture.Get(), m_AcquiredDesktopImage.Get());
 

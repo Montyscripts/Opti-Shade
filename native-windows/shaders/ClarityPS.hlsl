@@ -1,5 +1,6 @@
 // ==============================================================================
-// OptiShade - Pass: Local Contrast & Clarity (edge-preserving unsharp)
+// OptiShade - Pass: Local Contrast & Clarity, Local Tone, Skin Structure
+// (edge-preserving bilateral blur shared by all four controls)
 // Kept identical to the embedded copy in src/ShaderPipeline.cpp.
 // ==============================================================================
 
@@ -11,7 +12,8 @@ float4 main(VS_Output input) : SV_TARGET
     float4 centerSample = g_SourceTexture.Sample(g_LinearSampler, uv);
     float3 center = centerSample.rgb;
 
-    if (g_ClarityStrength < 0.001 && abs(g_Texture) < 0.001)
+    if (g_ClarityStrength < 0.001 && abs(g_Texture) < 0.001 &&
+        g_LocalTone < 0.001 && g_SkinStructure < 0.001 && g_SkinSmoothness < 0.001)
     {
         return centerSample;
     }
@@ -37,7 +39,11 @@ float4 main(VS_Output input) : SV_TARGET
         }
     }
 
-    if (g_ClarityStrength < 0.001)
+    // The bilateral blur below feeds four controls: clarity, local tone,
+    // skin structure and skin smoothness. Skip it only when none are on.
+    const bool needBlur = g_ClarityStrength > 0.001 || g_LocalTone > 0.001 ||
+                          g_SkinStructure > 0.001 || g_SkinSmoothness > 0.001;
+    if (!needBlur)
     {
         return float4(saturate(texOut), 1.0);
     }
@@ -69,8 +75,43 @@ float4 main(VS_Output input) : SV_TARGET
 
     blur /= max(totalWeight, 1e-4);
 
+    float3 base = texOut;
+
+    // Local Tone: pull each neighbourhood's brightness toward mid-grey —
+    // dark areas lift (shadow detail appears), bright areas settle
+    // (highlights stop clipping). Driven by the local average luminance.
+    float toneScale = 1.0;
+    if (g_LocalTone > 0.001)
+    {
+        float localLuma = GetLuminance(blur);
+        float toneRatio = pow(0.32 / max(localLuma, 0.03), 0.45);
+        toneScale = lerp(1.0, clamp(toneRatio, 0.55, 2.2), g_LocalTone * 0.85);
+        base *= toneScale;
+    }
+
     float3 detail = center - blur;
-    float3 enhanced = texOut + detail * (g_ClarityStrength * 1.8);
+    float3 enhanced = base;
+    if (g_ClarityStrength > 0.001)
+    {
+        enhanced += detail * (g_ClarityStrength * 1.8);
+    }
+
+    // Skin & Faces: same detail term, but weighted to skin tones so faces
+    // gain structure (cheekbones, jaw) without sharpening the whole frame;
+    // smoothness blends skin toward the edge-preserving blur instead —
+    // the classic beautify move, kept off hard edges by the bilateral blur.
+    if (g_SkinStructure > 0.001 || g_SkinSmoothness > 0.001)
+    {
+        float skin = SkinMask(center);
+        if (g_SkinStructure > 0.001)
+        {
+            enhanced += detail * (g_SkinStructure * 2.2) * skin;
+        }
+        if (g_SkinSmoothness > 0.001)
+        {
+            enhanced = lerp(enhanced, blur * toneScale, g_SkinSmoothness * 0.75 * skin);
+        }
+    }
 
     return float4(saturate(enhanced), 1.0);
 }

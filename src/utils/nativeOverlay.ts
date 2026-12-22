@@ -44,9 +44,15 @@ export const EMPTY_STATUS: OverlayStatus = {
   monitors: []
 };
 
+interface OverlayInfo {
+  exe?: unknown;
+  running?: unknown;
+  status?: Partial<OverlayStatus>;
+}
+
 interface OptiShadeBridge {
   isElectron: boolean;
-  info: () => Promise<any>;
+  info: () => Promise<OverlayInfo | null>;
   start: (state: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
   stop: () => Promise<{ ok: boolean }>;
   apply: (state: Record<string, unknown>) => Promise<{ ok: boolean }>;
@@ -55,7 +61,7 @@ interface OptiShadeBridge {
 
 function bridge(): OptiShadeBridge | undefined {
   if (typeof window === 'undefined') return undefined;
-  return (window as any).optiShade as OptiShadeBridge | undefined;
+  return (window as unknown as { optiShade?: OptiShadeBridge }).optiShade;
 }
 
 /** True when running inside the Electron shell with the preload loaded. */
@@ -88,6 +94,15 @@ export function paramsToNativeState(
     enabled: options.enabled,
     mode: options.mode,
 
+    // Master + neural-style controls: normalised 0..1 (skinWarmth -1..+1),
+    // the scale ControlChannel clamps on ingest.
+    intensity: clamp01(params.intensity / 100),
+    localTone: clamp01(params.localTone / 100),
+    hdrTone: clamp01(params.hdrTone / 100),
+    skinStructure: clamp01(params.skinStructure / 100),
+    skinSmoothness: clamp01(params.skinSmoothness / 100),
+    skinWarmth: Math.max(-1, Math.min(1, params.skinWarmth / 100)),
+
     exposure: params.exposure,
     brightness: params.brightness,
     contrast: params.contrast,
@@ -118,16 +133,15 @@ export function paramsToNativeState(
     dehaze: clamp01((params.dehaze ?? 0) / 100),
     midtonePunch: clamp01((params.midtonePunch ?? 0) / 100),
 
-    lutEnabled: false, // 3D LUTs are preview-only until a .cube is loaded natively
-    lutStrength: clamp01(params.lutStrength / 100),
 
     vignetteEnabled: params.vignetteEnabled,
     vignetteIntensity: params.vignetteIntensity,
     debandEnabled: params.debandEnabled,
     grainEnabled: params.grainEnabled,
-    grainIntensity: params.grainIntensity,
-    bloomEnabled: params.bloomEnabled,
-    bloomIntensity: params.bloomIntensity
+    grainIntensity: params.grainIntensity
+    // Every key above traces to a native engine pass — the settings trace
+    // check (npm run check:settings) fails if one ever stops reaching a
+    // shader uniform.
   };
 
   if (typeof options.monitor === 'number') {

@@ -19,13 +19,17 @@ namespace DesktopOverlay {
         D3D11Renderer();
         ~D3D11Renderer();
 
-        bool Initialize(HWND outputHwnd, uint32_t width, uint32_t height, bool enableHdr = false);
+        bool Initialize(HWND outputHwnd, uint32_t width, uint32_t height);
         void Shutdown();
         bool ResizeBuffers(uint32_t width, uint32_t height);
 
         // Frame rendering
         void BeginFrame();
-        void EndFrame(bool vsync = false);
+        // Presents and returns false only when the device was removed/reset/
+        // hung (caller must recreate the device — see App::RecoverDevice).
+        // Any other Present failure is logged and returns true.
+        bool EndFrame(bool vsync = false);
+        bool IsDeviceRemoved() const { return m_DeviceRemoved; }
 
         // Persistent intermediate texture pooling (ping-pong render targets)
         ID3D11Texture2D*          GetPingTexture() const { return m_PingTexture.Get(); }
@@ -53,7 +57,8 @@ namespace DesktopOverlay {
         HWND m_Hwnd = nullptr;
         uint32_t m_Width = 1920;
         uint32_t m_Height = 1080;
-        bool m_IsHdr = false;
+        bool m_IsHdr = false; // always false: see Initialize — HDR *output*
+        bool m_DeviceRemoved = false;
         DXGI_FORMAT m_BackBufferFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
 
         ComPtr<ID3D11Device>           m_Device;

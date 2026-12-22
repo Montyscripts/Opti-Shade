@@ -14,8 +14,19 @@ interface OverlayBridge {
   info: () => Promise<{ status?: Record<string, unknown> }>;
 }
 
-const bridge = (): RemoteBridge | undefined => (window as any).optiShade?.remoteView;
-const overlayBridge = (): OverlayBridge | undefined => (window as any).optiShade;
+interface OptiShadeWindow {
+  optiShade?: OverlayBridge & { remoteView?: RemoteBridge };
+}
+
+interface Bridges {
+  remote?: RemoteBridge;
+  overlay?: OverlayBridge;
+}
+
+const readBridges = (): Bridges => {
+  const api = (window as unknown as OptiShadeWindow).optiShade;
+  return { remote: api?.remoteView, overlay: api };
+};
 
 const LABEL: Record<Mode, string> = { auto: 'Auto', visible: 'Always visible', hidden: 'Hidden from capture' };
 
@@ -24,8 +35,28 @@ export const RemoteViewToggle: React.FC = () => {
   const [st, setSt] = useState<RemoteStatus | null>(null);
   const [wins, setWins] = useState<{ hwnd: number; name: string }[]>([]);
   const [overlayWindowHwnd, setOverlayWindowHwnd] = useState<number>(0);
-  const ob = overlayBridge();
-  const b = bridge();
+  const [bridges, setBridges] = useState<Bridges>(() => readBridges());
+  const { remote: b, overlay: ob } = bridges;
+
+  // The preload can attach window.optiShade after this component first
+  // renders, so a one-time read at mount can miss it forever. Poll briefly
+  // until the bridge appears (bounded: giving up after ~10s in a plain
+  // browser tab where it never exists).
+  useEffect(() => {
+    if (b) return;
+    let attempts = 0;
+    const id = window.setInterval(() => {
+      attempts += 1;
+      const next = readBridges();
+      if (next.remote || next.overlay) {
+        setBridges(next);
+        window.clearInterval(id);
+      } else if (attempts >= 20) {
+        window.clearInterval(id);
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [b]);
 
   const refreshWins = () => { if (ob) ob.windows().then(setWins).catch(() => setWins([])); };
   useEffect(() => { refreshWins(); }, [ob]);

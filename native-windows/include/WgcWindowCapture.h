@@ -24,7 +24,9 @@
 #include <windows.h>
 #include <wrl/client.h>
 #include <d3d11.h>
+#include <atomic>
 #include <cstdint>
+#include <memory>
 
 namespace DesktopOverlay {
 
@@ -57,16 +59,28 @@ namespace DesktopOverlay {
         uint32_t GetHeight() const { return m_Height; }
         HWND GetTargetWindow() const { return m_Window; }
 
+        // Shader-resource view for the cached copy texture, created once
+        // and reused across frames (same fix as CaptureManager::GetFrameSRV).
+        // Valid only after a successful AcquireFrame; owned by this object.
+        ID3D11ShaderResourceView* GetFrameSRV();
+
     private:
         // pImpl: keeps every C++/WinRT type out of this header so nothing
         // else in the project needs <winrt/...> includes or risks macro
-        // clashes with them.
+        // clashes with them. Held by shared_ptr: the GraphicsCaptureItem
+        // Closed handler runs on a WinRT thread and used to capture a raw
+        // Impl pointer that Stop() could delete while the event was still
+        // in flight (use-after-free). The handler now holds a weak_ptr and
+        // can never outlive the object; the closed flag itself is atomic
+        // because it is written on the WinRT thread and read on the main
+        // thread (a plain bool shared across threads was a data race).
         struct Impl;
-        Impl* m_Impl = nullptr;
+        std::shared_ptr<Impl> m_Impl;
 
         HWND m_Window = nullptr;
         ComPtr<ID3D11Device> m_Device;
         ComPtr<ID3D11Texture2D> m_CopyTexture;
+        ComPtr<ID3D11ShaderResourceView> m_CopySRV;
         uint32_t m_Width = 0;
         uint32_t m_Height = 0;
         bool m_Active = false;

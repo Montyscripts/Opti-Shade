@@ -1,8 +1,11 @@
 export type ProcessingMode = 'low_latency' | 'balanced' | 'quality';
 
-export type CaptureSourceType = 'desktop' | 'game' | 'cinema' | 'anime' | 'hdr' | 'screen' | 'upload' | 'video_url';
 
 export interface ShaderParameters {
+  // 0. Master
+  intensity: number;      // 0 to 100 (default 100) — master blend of every
+                          // effect below; 0 = untouched original picture
+
   // 1. Exposure & Brightness
   exposure: number;       // -4.0 to +4.0 EV (default 0.0)
   brightness: number;     // -100 to +100 (default 0)
@@ -35,20 +38,26 @@ export interface ShaderParameters {
   clarityRadius: number;       // 1 to 10 (default 3)
   clarityThreshold: number;    // 0 to 100 (default 20)
 
-  // 6. 3D LUT
-  lutEnabled: boolean;
-  lutStrength: number;         // 0 to 100% (default 100)
-  activeLutId: string;         // 'none' | 'cinematic_teal' | 'golden_hour' | 'bleach_bypass' | 'anime_pop' | 'matrix_green' | 'custom'
 
   // 6b. Texture & Detail (section 6)
   textureStrength?: number;    // -100 (smooth) to +100 (texture) (default 0)
   dehaze?: number;             // 0 to 100 (default 0)
   midtonePunch?: number;       // 0 to 100 (default 0)
 
+  // 9. Neural-style Tone & Structure (shader-based local enhancement,
+  // inspired by NeuralScreen's control model — NOT NVIDIA neural rendering)
+  localTone: number;           // 0 to 100 (default 0) — local tone mapping:
+                               // lifts dark neighbourhoods, tames bright ones
+  hdrTone: number;             // 0 to 100 (default 0) — filmic HDR-style tone
+                               // curve with a soft highlight shoulder
+  skinStructure: number;       // 0 to 100 (default 0) — detail/structure boost
+                               // weighted to skin-tone hues (faces)
+  skinSmoothness: number;      // 0 to 100 (default 0) — gentle skin smoothing
+                               // (edge-preserving blur blended on skin only)
+  skinWarmth: number;          // -100 to +100 (default 0) — warm/cool shift
+                               // applied to skin tones only
+
   // 7. Atmosphere & Refinements
-  bloomEnabled: boolean;
-  bloomIntensity: number;      // 0 to 100 (default 0)
-  bloomThreshold?: number;     // 50 to 95 (default 65)
   vignetteEnabled: boolean;
   vignetteIntensity: number;   // 0 to 100 (default 0)
   debandEnabled: boolean;      // dithering / gradient smoothing
@@ -56,9 +65,6 @@ export interface ShaderParameters {
   grainIntensity: number;      // 0 to 100 (default 0)
 
   // 8. Depth Stop Visual Enhancement Overlay (Photometric f-stop luminance & HDR zone contours)
-  depthStopOverlayEnabled: boolean;
-  depthStopMode: 'false_color' | 'contour_bands' | 'hdr_headroom';
-  depthStopOpacity: number;    // 0 to 100 (default 75)
 }
 
 export interface EnhancementProfile {

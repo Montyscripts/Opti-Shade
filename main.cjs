@@ -1,21 +1,15 @@
 // ==============================================================================
 // OptiShade - Electron main process
 //
-// Two jobs:
-//   1. The in-app preview capture (getDisplayMedia -> desktopCapturer picker).
-//   2. The native D3D11 overlay: spawn it, feed it live settings, read status.
-//
-// The native overlay is what actually enhances the real screen. The Electron
-// window is the control panel.
+// One job: the native D3D11 overlay — spawn it, feed it live settings, read
+// its status. The native overlay is what actually enhances the real screen.
+// The Electron window is the control panel. (There is no in-app preview.)
 // ==============================================================================
 
-const { app, BrowserWindow, session, desktopCapturer, ipcMain, dialog, screen } = require('electron');
+const { app, BrowserWindow, desktopCapturer, ipcMain, dialog, screen } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
-
-app.commandLine.appendSwitch('enable-usermedia-screen-capturing');
-app.commandLine.appendSwitch('allow-http-screen-capture');
 
 let win = null;
 /** @type {import('child_process').ChildProcess | null} */
@@ -65,9 +59,9 @@ function primaryMonitorIndex(monitors) {
 // Control channel paths (must match ControlChannel.cpp)
 // ---------------------------------------------------------------------------
 const CONTROL_DIR = path.join(process.env.LOCALAPPDATA || app.getPath('temp'), 'OptiShade');
-const COMMAND_FILE = path.join(CONTROL_DIR, 'command.ini');
-const COMMAND_TEMP = path.join(CONTROL_DIR, 'command.tmp');
 const STATUS_FILE = path.join(CONTROL_DIR, 'status.ini');
+// The command file itself (command.ini, written via command.tmp) is built
+// from the per-head control dir inside writeCommandFile().
 
 function ensureControlDir() {
   try {
@@ -82,6 +76,7 @@ function ensureControlDir() {
 // ---------------------------------------------------------------------------
 function findOverlayExe() {
   const candidates = [
+    path.join(process.resourcesPath, 'engine', 'DesktopVisualEnhanceOverlay.exe'),
     path.join(__dirname, 'native-windows', 'build', 'Release', 'DesktopVisualEnhanceOverlay.exe'),
     path.join(__dirname, 'build', 'Release', 'DesktopVisualEnhanceOverlay.exe'),
     path.join(__dirname, 'DesktopVisualEnhanceOverlay.exe')
@@ -96,6 +91,9 @@ function buildCommandText(state, { omitMonitor = false } = {}) {
   const merged = Object.assign({}, lastCommandState, state);
   if (omitMonitor) delete merged.monitor;
 
+  // NOTE: callers that seed several heads must build this text ONCE and reuse
+  // it, so every head sees the same seq. Building it per head would hand
+  // each head a different seq for what is supposed to be one command.
   const lines = [`seq=${++commandSeq}`];
   for (const [key, value] of Object.entries(merged)) {
     if (value === undefined || value === null) continue;
@@ -152,53 +150,58 @@ function writeCommand(state, { targetMonitor = null } = {}) {
 // ---------------------------------------------------------------------------
 // Status file: engine -> UI
 // ---------------------------------------------------------------------------
-function readStatus() {
-  try {
-    const raw = fs.readFileSync(STATUS_FILE, 'utf8');
-    const status = { monitors: [] };
+// Parse one status.ini text into the status object shared by readStatus()
+// and pushStatus(). Kept in one place so the two readers cannot drift apart.
+function parseStatusText(raw) {
+  const status = { monitors: [] };
 
-    for (const line of raw.split(/\r?\n/)) {
-      const eq = line.indexOf('=');
-      if (eq <= 0) continue;
+  for (const line of raw.split(/\r?\n/)) {
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
 
-      const key = line.slice(0, eq).trim();
-      const value = line.slice(eq + 1).trim();
+    const key = line.slice(0, eq).trim();
+    const value = line.slice(eq + 1).trim();
 
-      const monitorMatch = /^monitor(\d+)$/.exec(key);
-      if (monitorMatch) {
-        const [name, resolution, primary] = value.split('|');
-        status.monitors[Number(monitorMatch[1])] = {
-          index: Number(monitorMatch[1]),
-          name: name || `Display ${Number(monitorMatch[1]) + 1}`,
-          resolution: resolution || '',
-          isPrimary: primary === '1'
-        };
-        continue;
-      }
-
-      switch (key) {
-        case 'running':
-        case 'enabled':
-        case 'presenting':
-        case 'live':
-          status[key] = value === '1';
-          break;
-        case 'monitor':
-        case 'width':
-        case 'height':
-        case 'pid':
-          status[key] = Number(value);
-          break;
-        case 'fps':
-          status.fps = Number(value);
-          break;
-        default:
-          break;
-      }
+    const monitorMatch = /^monitor(\d+)$/.exec(key);
+    if (monitorMatch) {
+      const [name, resolution, primary] = value.split('|');
+      status.monitors[Number(monitorMatch[1])] = {
+        index: Number(monitorMatch[1]),
+        name: name || `Display ${Number(monitorMatch[1]) + 1}`,
+        resolution: resolution || '',
+        isPrimary: primary === '1'
+      };
+      continue;
     }
 
-    status.monitors = status.monitors.filter(Boolean);
-    return status;
+    switch (key) {
+      case 'running':
+      case 'enabled':
+      case 'presenting':
+      case 'live':
+        status[key] = value === '1';
+        break;
+      case 'monitor':
+      case 'width':
+      case 'height':
+      case 'pid':
+        status[key] = Number(value);
+        break;
+      case 'fps':
+        status.fps = Number(value);
+        break;
+      default:
+        break;
+    }
+  }
+
+  status.monitors = status.monitors.filter(Boolean);
+  return status;
+}
+
+function readStatus() {
+  try {
+    return parseStatusText(fs.readFileSync(STATUS_FILE, 'utf8'));
   } catch {
     return null;
   }
@@ -239,70 +242,23 @@ function pushStatus() {
   if (!win || win.isDestroyed()) return;
 
   // Prefer status from the primary head (index 0) when covering all monitors.
-  let status = null;
+  let status;
   if (overlayHeads.length > 0) {
-    const primaryHead = overlayHeads.find((h) => h.monitorIndex === 0) || overlayHeads[0];
-    try {
-      const raw = fs.readFileSync(path.join(primaryHead.controlDir, 'status.ini'), 'utf8');
-      // Reuse parser via temp read — inline minimal parse by swapping STATUS path
-      const prev = STATUS_FILE;
-      // readStatus always uses STATUS_FILE; parse manually here
-      status = { monitors: [] };
-      for (const line of raw.split(/\r?\n/)) {
-        const eq = line.indexOf('=');
-        if (eq <= 0) continue;
-        const key = line.slice(0, eq).trim();
-        const value = line.slice(eq + 1).trim();
-        const monitorMatch = /^monitor(\d+)$/.exec(key);
-        if (monitorMatch) {
-          const [name, resolution, primary] = value.split('|');
-          status.monitors[Number(monitorMatch[1])] = {
-            index: Number(monitorMatch[1]),
-            name: name || `Display ${Number(monitorMatch[1]) + 1}`,
-            resolution: resolution || '',
-            isPrimary: primary === '1'
-          };
-          continue;
-        }
-        switch (key) {
-          case 'running':
-          case 'enabled':
-          case 'presenting':
-          case 'live':
-            status[key] = value === '1';
-            break;
-          case 'monitor':
-          case 'width':
-          case 'height':
-          case 'pid':
-            status[key] = Number(value);
-            break;
-          case 'fps':
-            status.fps = Number(value);
-            break;
-          default:
-            break;
-        }
-      }
-      status.monitors = status.monitors.filter(Boolean);
-      // Any head presenting counts as presenting
-      status.presenting = overlayHeads.some((h) => {
-        try {
-          const s = fs.readFileSync(path.join(h.controlDir, 'status.ini'), 'utf8');
-          return /presenting=1/.test(s);
-        } catch { return false; }
-      });
-      status.running = overlayHeads.some((h) => {
-        try {
-          const s = fs.readFileSync(path.join(h.controlDir, 'status.ini'), 'utf8');
-          return /running=1/.test(s);
-        } catch { return false; }
-      });
-      status.coverAll = true;
-      status.activeHeads = overlayHeads.length;
-    } catch {
-      status = readStatus() || {};
-    }
+    // Read each head's status.ini ONCE per tick and derive presenting /
+    // running from the parsed results. The old code re-read every file two
+    // more times (once per flag scan) — 1 + 2N synchronous reads per tick
+    // on the main thread for N heads.
+    const parsed = overlayHeads.map((h) => {
+      try {
+        return parseStatusText(fs.readFileSync(path.join(h.controlDir, 'status.ini'), 'utf8'));
+      } catch { return null; }
+    });
+    const primaryIdx = Math.max(0, overlayHeads.findIndex((h) => h.monitorIndex === 0));
+    status = parsed[primaryIdx] || parsed.find(Boolean) || readStatus() || {};
+    status.presenting = parsed.some((s) => s && s.presenting);
+    status.running = parsed.some((s) => s && s.running);
+    status.coverAll = true;
+    status.activeHeads = overlayHeads.length;
   } else {
     status = readStatus() || {};
   }
@@ -333,15 +289,11 @@ function pushStatus() {
 // ---------------------------------------------------------------------------
 // Engine lifecycle
 // ---------------------------------------------------------------------------
-function spawnHead(exe, monitorIndex, controlDir, initialState) {
+function spawnHead(exe, monitorIndex, controlDir, seedText) {
   fs.mkdirSync(controlDir, { recursive: true });
-  const seeded = Object.assign({ enabled: true }, initialState);
-  delete seeded.monitor;
-  delete seeded.coverAll;
-  // Write seed command into this head's control dir only
-  const body = buildCommandText(seeded, { omitMonitor: true });
-  // buildCommandText mutates lastCommandState via caller — write raw:
-  writeCommandFile(controlDir, body);
+  // Seed command for this head. The text is built ONCE by startOverlay and
+  // shared by every head, so all heads see the same seq and the same state.
+  writeCommandFile(controlDir, seedText);
 
   const args = [
     '--parent-pid', String(process.pid),
@@ -391,6 +343,17 @@ function startOverlay(initialState = {}) {
   lastCommandState = null;
   coverAllMonitors = !!initialState.coverAll;
 
+  // Seed state once, up front: the merged seed becomes the remembered
+  // lastCommandState, and ONE command text (one seq) is built from it and
+  // shared by every head. Previously each head built its own text, so each
+  // head got a different seq and lastCommandState stayed null after a
+  // cover-all start, losing the seed on the next apply.
+  const seeded = Object.assign({ enabled: true }, initialState);
+  delete seeded.monitor;
+  delete seeded.coverAll;
+  lastCommandState = Object.assign({}, seeded);
+  const seedText = buildCommandText(seeded, { omitMonitor: true });
+
   // Cover-all: one engine process per DXGI-style index 0..N-1 (Electron count
   // is a safe upper bound; each process binds --monitor i). Shared settings
   // are mirrored into every head's command.ini so every screen is enhanced
@@ -405,10 +368,7 @@ function startOverlay(initialState = {}) {
         : CONTROL_DIR;
       // Single-head mode: let the engine pick primary (no --monitor).
       if (!coverAllMonitors) {
-        const seeded = Object.assign({ enabled: true }, initialState);
-        delete seeded.monitor;
-        delete seeded.coverAll;
-        writeCommand(seeded);
+        writeCommandFile(CONTROL_DIR, seedText);
         const args = ['--parent-pid', String(process.pid), '--control', CONTROL_DIR];
         overlayProcess = spawn(exe, args, {
           cwd: path.dirname(exe),
@@ -428,7 +388,7 @@ function startOverlay(initialState = {}) {
         });
         break;
       }
-      const head = spawnHead(exe, i, controlDir, initialState);
+      const head = spawnHead(exe, i, controlDir, seedText);
       overlayHeads.push(head);
     }
   } catch (err) {
@@ -447,15 +407,17 @@ function stopOverlay() {
     ...(overlayProcess ? [overlayProcess] : [])
   ];
 
-  setTimeout(() => {
-    for (const child of children) {
-      try {
-        if (child && !child.killed) child.kill();
-      } catch {
-        /* already gone */
-      }
+  // Kill the engine child processes SYNCHRONOUSLY, right now. The old code
+  // deferred the kill by 400 ms with setTimeout, but shutdown calls this
+  // from before-quit / window-all-closed and then quits the app immediately,
+  // so the timer never fired and the engine was orphaned.
+  for (const child of children) {
+    try {
+      if (child && !child.killed) child.kill();
+    } catch {
+      /* already gone */
     }
-  }, 400);
+  }
 
   lastCommandState = null;
   overlayProcess = null;
@@ -468,25 +430,69 @@ function stopOverlay() {
 // ---------------------------------------------------------------------------
 // Window
 // ---------------------------------------------------------------------------
+// Dev mode is OPT-IN only (OPTISHADE_DEV=1 or --dev). In production the UI
+// loads from the built files on disk, never from a localhost server: if
+// anything else happened to hold port 3000, loading it would hand that
+// content the app's privileges.
+const DEV_MODE = process.env.OPTISHADE_DEV === '1' || process.argv.includes('--dev');
+const DEV_URL = 'http://localhost:3000';
+const DIST_INDEX = path.join(__dirname, 'dist', 'index.html');
+
+// In dev mode, verify the thing answering on port 3000 is actually our Vite
+// dev server before rendering it: it must serve our index page (root mount
+// point plus the OptiShade title). Anything else is refused.
+async function isOurDevServer() {
+  try {
+    const res = await fetch(DEV_URL + '/', { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return false;
+    const body = await res.text();
+    return body.includes('id="root"') && body.includes('OptiShade');
+  } catch {
+    return false;
+  }
+}
+
+async function loadApp(win) {
+  if (DEV_MODE) {
+    if (await isOurDevServer()) {
+      await win.loadURL(DEV_URL);
+      return;
+    }
+    console.error('[OptiShade] Dev mode requested but the localhost:3000 server did not answer as OptiShade; falling back to the production build.');
+    dialog.showErrorBox(
+      'OptiShade dev server not verified',
+      'The dev server on http://localhost:3000 did not answer as OptiShade (wrong app, or nothing there). Loading the production build instead.'
+    );
+  }
+  if (fs.existsSync(DIST_INDEX)) {
+    await win.loadFile(DIST_INDEX);
+    return;
+  }
+  dialog.showErrorBox(
+    'OptiShade cannot start',
+    'No production build was found (dist/index.html is missing). Run "npm run build" first, or start with OPTISHADE_DEV=1 and a running Vite dev server.'
+  );
+  app.quit();
+}
+
 app.whenReady().then(() => {
   ensureControlDir();
 
-  // Fallback handler for getDisplayMedia calls that bypass the preload override
-  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
-    desktopCapturer
-      .getSources({ types: ['screen'] })
-      .then((sources) => callback(sources.length ? { video: sources[0] } : null))
-      .catch(() => callback(null));
-  });
-
   win = new BrowserWindow({
+    title: '',
     width: 1600,
     height: 1000,
     autoHideMenuBar: true,
     backgroundColor: '#07080c',
+    icon: path.join(__dirname, 'assets', 'blank.png'),
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
+      // SECURITY: the renderer loads Google Fonts, user-supplied video URLs
+      // and imported profile JSON, so it must never have Node access.
+      // Node integration OFF + context isolation ON; all privileged work
+      // goes through the preload context bridge (preload.cjs) and IPC.
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false,
       // NOTE: package.json declares "type": "module", so a preload named
       // preload.js is parsed as an ES module and silently fails to load.
       // The .cjs extension is what makes this work.
@@ -506,11 +512,17 @@ app.whenReady().then(() => {
   win.setContentProtection(false); // remote-view.cjs takes over within ms
   remoteView.start();
 
-  win.loadURL('http://localhost:3000');
+  loadApp(win).catch((err) => console.error('[OptiShade] Failed to load the UI:', err));
 
   statusTimer = setInterval(pushStatus, 500);
 
   win.on('closed', () => {
+    // The status timer must die with the window; the old code only cleared
+    // it on app shutdown, so a closed window left it polling forever.
+    if (statusTimer) {
+      clearInterval(statusTimer);
+      statusTimer = null;
+    }
     win = null;
   });
 });
@@ -518,35 +530,6 @@ app.whenReady().then(() => {
 // ---------------------------------------------------------------------------
 // IPC
 // ---------------------------------------------------------------------------
-ipcMain.handle('GET_SOURCES', async () => {
-  return desktopCapturer.getSources({ types: ['screen', 'window'] });
-});
-
-ipcMain.handle('SHOW_SOURCE_PICKER', async () => {
-  const sources = await desktopCapturer.getSources({
-    types: ['screen'],
-    thumbnailSize: { width: 150, height: 150 }
-  });
-
-  if (sources.length === 0) return null;
-
-  const choices = sources.map((s, i) => `${i + 1}. ${s.name}`);
-
-  const result = await dialog.showMessageBox(win, {
-    type: 'question',
-    buttons: ['Cancel', ...choices],
-    title: 'Select Screen for Preview Capture',
-    message: 'Choose which monitor to preview inside OptiShade',
-    detail:
-      'This is the in-app preview only. To enhance the real screen, use "Enhance this screen" and the native GPU overlay.',
-    cancelId: 0,
-    defaultId: 1
-  });
-
-  if (result.response === 0) return null;
-  return sources[result.response - 1].id;
-});
-
 ipcMain.handle('OVERLAY_START', async (_event, state) => startOverlay(state || {}));
 ipcMain.handle('OVERLAY_STOP', async () => stopOverlay());
 ipcMain.handle('OVERLAY_APPLY', async (_event, state) => ({ ok: writeCommand(state || {}) }));

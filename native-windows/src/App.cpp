@@ -82,8 +82,16 @@ namespace DesktopOverlay {
     bool App::Initialize(HINSTANCE hInstance) {
         m_HInstance = hInstance;
 
-        QueryPerformanceFrequency(&m_QpcFrequency);
+        // The performance-frequency query used to be unchecked: a failure
+        // left m_QpcFrequency zeroed and every FPS division below divided
+        // by zero. Fall back to GetTickCount64 (see
+        // SecondsSinceWindowStart) when it fails.
+        if (!QueryPerformanceFrequency(&m_QpcFrequency)) {
+            m_QpcFrequency.QuadPart = 0;
+            OutputDebugStringW(L"[OptiShade] QueryPerformanceFrequency failed; FPS uses GetTickCount64.\n");
+        }
         QueryPerformanceCounter(&m_FpsWindowStart);
+        m_FpsWindowStartTick = GetTickCount64();
 
         // ---- Command line ------------------------------------------------
         int numArgs = 0;
@@ -165,13 +173,29 @@ namespace DesktopOverlay {
             m_Height = static_cast<uint32_t>(GetSystemMetrics(SM_CYSCREEN));
         }
 
+        // Frame pacing target from the target monitor's real refresh rate
+        // (EnumDisplaySettings); 60 Hz when it cannot be determined.
+        {
+            DEVMODEW dm = {};
+            dm.dmSize = sizeof(dm);
+            if (!m_Monitors.empty() &&
+                EnumDisplaySettingsW(m_Monitors[m_TargetMonitorIndex].deviceName.c_str(),
+                                     ENUM_CURRENT_SETTINGS, &dm) &&
+                dm.dmDisplayFrequency > 0 && dm.dmDisplayFrequency < 1000) {
+                m_TargetFrameIntervalMs = 1000.0 / static_cast<double>(dm.dmDisplayFrequency);
+            }
+        }
+
         // ---- Overlay window (topmost, click-through, excluded from capture)
         if (!m_Overlay.Create(hInstance, m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height))) {
             return false;
         }
 
         // ---- Direct3D 11 renderer ----------------------------------------
-        if (!m_Renderer.Initialize(m_Overlay.GetHwnd(), m_Width, m_Height, false)) {
+        // No HDR flag: the layered overlay window cannot do HDR *output*
+        // (flip-model); HDR *capture* is detected by the capture layer and
+        // converted to sRGB in the shader (see CaptureManager::IsHdr).
+        if (!m_Renderer.Initialize(m_Overlay.GetHwnd(), m_Width, m_Height)) {
             return false;
         }
 
@@ -197,10 +221,32 @@ namespace DesktopOverlay {
         m_Profiler.Initialize(m_Renderer.GetDevice(), m_Renderer.GetContext());
 
         // ---- Hotkeys -------------------------------------------------------
-        m_Hotkeys.Initialize(m_Overlay.GetHwnd());
+        // Initialize now reports failures instead of silently swallowing
+        // them; a failed combo is logged by HotkeyManager itself.
+        if (!m_Hotkeys.Initialize(m_Overlay.GetHwnd())) {
+            OutputDebugStringW(L"[OptiShade] One or more hotkeys failed to register; see log above.\n");
+        }
         m_Hotkeys.SetCallback([this](HotkeyAction action) {
             OnHotkeyAction(action);
         });
+
+        // ---- Profiles ------------------------------------------------------
+        // Load the shipped default_profiles.json next to the exe (real
+        // load, not the old stub). Missing/unparseable file -> built-ins.
+        {
+            wchar_t exePath[MAX_PATH] = {};
+            DWORD exeLen = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            if (exeLen > 0 && exeLen < MAX_PATH) {
+                std::wstring dir(exePath, exeLen);
+                const size_t slash = dir.find_last_of(L"\\/");
+                if (slash != std::wstring::npos) {
+                    const std::wstring configPath = dir.substr(0, slash + 1) + L"config\\default_profiles.json";
+                    if (!m_Profiles.Initialize(configPath)) {
+                        OutputDebugStringW(L"[OptiShade] Profile config load failed; using built-in profiles.\n");
+                    }
+                }
+            }
+        }
 
         if (initialProfile >= 0) {
             m_Profiles.SetActiveIndex(static_cast<size_t>(initialProfile));
@@ -221,6 +267,7 @@ namespace DesktopOverlay {
         m_Overlay.Show(false);
         m_Hotkeys.Shutdown();
         m_Pipeline.Shutdown();
+        m_Profiler.Shutdown();
         m_Capture.Shutdown();
         m_Renderer.Shutdown();
         m_Overlay.Destroy();
@@ -229,6 +276,45 @@ namespace DesktopOverlay {
             CloseHandle(m_ParentProcess);
             m_ParentProcess = nullptr;
         }
+    }
+
+    bool App::RecoverDevice() {
+        // Cooldown: a device that cannot be recreated must not be retried
+        // every frame in a tight loop.
+        const ULONGLONG now = GetTickCount64();
+        if (now - m_LastDeviceRecoveryTick < 1000) return false;
+        m_LastDeviceRecoveryTick = now;
+
+        OutputDebugStringW(L"[OptiShade] Recreating D3D11 device after removal.\n");
+        m_Pipeline.Shutdown();
+        m_Profiler.Shutdown();
+        m_Capture.Shutdown();
+        m_Renderer.Shutdown();
+
+        if (!m_Renderer.Initialize(m_Overlay.GetHwnd(), m_Width, m_Height)) {
+            OutputDebugStringW(L"[OptiShade] Device recreation failed; will retry.\n");
+            return false;
+        }
+        if (!m_Monitors.empty()) {
+            const MonitorDesc& targetMon = m_Monitors[m_TargetMonitorIndex];
+            m_Capture.Initialize(m_Renderer.GetDevice(), m_Renderer.GetContext(),
+                                 targetMon.adapterIndex, targetMon.outputIndex);
+        }
+        if (!m_Pipeline.Initialize(m_Renderer.GetDevice(), m_Renderer.GetContext())) {
+            OutputDebugStringW(L"[OptiShade] Pipeline recreation failed after device loss.\n");
+            return false;
+        }
+        m_Profiler.Initialize(m_Renderer.GetDevice(), m_Renderer.GetContext());
+        m_FirstFramePresented = false;
+        return true;
+    }
+
+    double App::SecondsSinceWindowStart(LARGE_INTEGER nowQpc) const {
+        if (m_QpcFrequency.QuadPart > 0) {
+            return static_cast<double>(nowQpc.QuadPart - m_FpsWindowStart.QuadPart) /
+                   static_cast<double>(m_QpcFrequency.QuadPart);
+        }
+        return static_cast<double>(GetTickCount64() - m_FpsWindowStartTick) / 1000.0;
     }
 
     const EffectSettings& App::CurrentSettings() const {
@@ -334,25 +420,27 @@ namespace DesktopOverlay {
         }
 
         m_Overlay.SetGeometry(m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height));
-        m_Renderer.ResizeBuffers(m_Width, m_Height);
+        // Resize result is checked now (it used to be ignored): on failure
+        // the renderer keeps the old dimensions, so the size check in
+        // ProcessFrame retries the resize on the next frame instead of
+        // presenting a black screen forever.
+        if (!m_Renderer.ResizeBuffers(m_Width, m_Height)) {
+            OutputDebugStringW(L"[OptiShade] ResizeBuffers failed on monitor switch; retrying next frame.\n");
+        }
 
         // Eager first frame on the new monitor (up to ~400ms) to kill flicker.
         if (m_EnhancementActive) {
             ID3D11Texture2D* capturedTexture = nullptr;
             if (m_Capture.AcquireFrame(&capturedTexture, 400) && capturedTexture) {
-                ComPtr<ID3D11ShaderResourceView> capturedSRV;
-                D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-                srvDesc.Format = m_Capture.GetFormat();
-                srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-                srvDesc.Texture2D.MipLevels = 1;
-                HRESULT hr = m_Renderer.GetDevice()->CreateShaderResourceView(
-                    capturedTexture, &srvDesc, &capturedSRV);
+                // Reused cached SRV (created once per capture texture), not
+                // a fresh CreateShaderResourceView per frame.
+                ID3D11ShaderResourceView* capturedSRV = m_Capture.GetFrameSRV();
                 capturedTexture->Release();
-                if (SUCCEEDED(hr) && capturedSRV) {
+                if (capturedSRV) {
                     m_Overlay.Show(true);
                     m_Renderer.BeginFrame();
                     m_Pipeline.Execute(
-                        capturedSRV.Get(),
+                        capturedSRV,
                         m_Renderer.GetBackBufferRTV(),
                         m_Renderer.GetPingRTV(),
                         m_Renderer.GetPingSRV(),
@@ -364,11 +452,15 @@ namespace DesktopOverlay {
                         m_Height,
                         m_Capture.GetWidth(),
                         m_Capture.GetHeight(),
-                        static_cast<uint32_t>(m_Capture.GetRotation())
+                        static_cast<uint32_t>(m_Capture.GetRotation()),
+                        m_Capture.IsHdr()
                     );
-                    m_Renderer.EndFrame(false);
-                    m_Renderer.EndFrame(false);
-                    m_FirstFramePresented = true;
+                    if (!m_Renderer.EndFrame(false)) {
+                        RecoverDevice();
+                    } else {
+                        m_Renderer.EndFrame(false);
+                        m_FirstFramePresented = true;
+                    }
                 }
             }
         }
@@ -417,7 +509,9 @@ namespace DesktopOverlay {
             m_PosX = m_SavedPosX;
             m_PosY = m_SavedPosY;
             m_Overlay.SetGeometry(m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height));
-            m_Renderer.ResizeBuffers(m_Width, m_Height);
+            if (!m_Renderer.ResizeBuffers(m_Width, m_Height)) {
+                OutputDebugStringW(L"[OptiShade] ResizeBuffers failed leaving window mode; retrying next frame.\n");
+            }
             m_FirstFramePresented = false;
         }
     }
@@ -461,17 +555,19 @@ namespace DesktopOverlay {
             m_Width = winW;
             m_Height = winH;
             m_Overlay.SetGeometry(m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height));
-            m_Renderer.ResizeBuffers(m_Width, m_Height);
+            if (!m_Renderer.ResizeBuffers(m_Width, m_Height)) {
+                OutputDebugStringW(L"[OptiShade] ResizeBuffers failed in window mode; retrying next frame.\n");
+                capturedTexture->Release();  // balance AddRef from AcquireFrame
+                m_Profiler.EndFrame();
+                return;
+            }
         }
 
-        ComPtr<ID3D11ShaderResourceView> capturedSRV;
-        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-        srvDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-        srvDesc.Texture2D.MipLevels = 1;
-        HRESULT hr = m_Renderer.GetDevice()->CreateShaderResourceView(capturedTexture, &srvDesc, &capturedSRV);
+        // Reused cached SRV (created once per copy texture), not a fresh
+        // CreateShaderResourceView per frame.
+        ID3D11ShaderResourceView* capturedSRV = m_WindowCapture.GetFrameSRV();
         capturedTexture->Release();  // balance AddRef from AcquireFrame
-        if (FAILED(hr) || !capturedSRV) { m_Profiler.EndFrame(); return; }
+        if (!capturedSRV) { m_Profiler.EndFrame(); return; }
 
         if (!m_FirstFramePresented) {
             // Only now - once the overlay matches the target window's rect,
@@ -483,7 +579,7 @@ namespace DesktopOverlay {
 
         m_Renderer.BeginFrame();
         m_Pipeline.Execute(
-            capturedSRV.Get(),
+            capturedSRV,
             m_Renderer.GetBackBufferRTV(),
             m_Renderer.GetPingRTV(),
             m_Renderer.GetPingSRV(),
@@ -495,9 +591,14 @@ namespace DesktopOverlay {
             m_Height,
             m_WindowCapture.GetWidth(),
             m_WindowCapture.GetHeight(),
-            0  // DXGI_MODE_ROTATION_IDENTITY - a single app window is never "rotated"
+            0,  // DXGI_MODE_ROTATION_IDENTITY - a single app window is never "rotated"
+            false  // WGC always delivers B8G8R8A8_UNORM, never linear scRGB
         );
-        m_Renderer.EndFrame(false);
+        if (!m_Renderer.EndFrame(false)) {
+            RecoverDevice();
+            m_Profiler.EndFrame();
+            return;
+        }
 
         if (!m_FirstFramePresented) {
             m_Renderer.EndFrame(false);
@@ -507,12 +608,12 @@ namespace DesktopOverlay {
         ++m_FramesInWindow;
         LARGE_INTEGER nowQpc;
         QueryPerformanceCounter(&nowQpc);
-        const double elapsed = static_cast<double>(nowQpc.QuadPart - m_FpsWindowStart.QuadPart) /
-                               static_cast<double>(m_QpcFrequency.QuadPart);
+        const double elapsed = SecondsSinceWindowStart(nowQpc);
         if (elapsed >= 0.5) {
             m_MeasuredFps = static_cast<float>(m_FramesInWindow / elapsed);
             m_FramesInWindow = 0;
             m_FpsWindowStart = nowQpc;
+            m_FpsWindowStartTick = GetTickCount64();
         }
 
         m_Profiler.EndFrame();
@@ -520,7 +621,7 @@ namespace DesktopOverlay {
 
     void App::PollControlChannel() {
         LiveCommand cmd;
-        if (!m_Control.Poll(cmd, 40)) return;
+        if (!m_Control.Poll(cmd, CurrentSettings(), 40)) return;
 
         if (cmd.quit) {
             m_IsRunning = false;
@@ -533,6 +634,22 @@ namespace DesktopOverlay {
 
         if (cmd.hasMonitor) {
             SetTargetMonitor(cmd.monitorIndex);
+        }
+
+        if (cmd.hasProfile) {
+            // Launcher key N writes profile=N-1. Out-of-range indices are
+            // ignored (e.g. "Custom" with no custom profile saved yet).
+            // Applied BEFORE hasSettings so slider tweaks in the same file
+            // land on top of the new profile instead of being discarded.
+            // Clears the live-settings override like the hotkey profile
+            // switches do, so the new profile's settings take effect.
+            const size_t count = m_Profiles.GetProfiles().size();
+            if (cmd.profileIndex >= 0 && static_cast<size_t>(cmd.profileIndex) < count) {
+                m_Profiles.SetActiveIndex(static_cast<size_t>(cmd.profileIndex));
+                m_UseLiveSettings = false;
+            } else {
+                OutputDebugStringW(L"[OptiShade] Ignoring out-of-range profile index from command file.\n");
+            }
         }
 
         if (cmd.hasSettings) {
@@ -623,19 +740,25 @@ namespace DesktopOverlay {
             m_Width = deskW;
             m_Height = deskH;
             m_Overlay.SetGeometry(m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height));
-            m_Renderer.ResizeBuffers(m_Width, m_Height);
+            // Checked now (it used to be ignored): on failure the renderer
+            // keeps the old dimensions, so this branch runs again next
+            // frame and retries instead of presenting black forever. The
+            // frame below is dropped in that case — the texture is released
+            // and the last presented frame stays on screen.
+            if (!m_Renderer.ResizeBuffers(m_Width, m_Height)) {
+                OutputDebugStringW(L"[OptiShade] ResizeBuffers failed; retrying next frame.\n");
+                capturedTexture->Release(); // balance AddRef from AcquireFrame
+                m_Profiler.EndFrame();
+                return;
+            }
         }
 
-        ComPtr<ID3D11ShaderResourceView> capturedSRV;
-        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-        srvDesc.Format = m_Capture.GetFormat();
-        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-        srvDesc.Texture2D.MipLevels = 1;
-
-        HRESULT hr = m_Renderer.GetDevice()->CreateShaderResourceView(capturedTexture, &srvDesc, &capturedSRV);
+        // Reused cached SRV (created once per capture texture), not a fresh
+        // CreateShaderResourceView on every presented frame.
+        ID3D11ShaderResourceView* capturedSRV = m_Capture.GetFrameSRV();
         capturedTexture->Release(); // balance AddRef from AcquireFrame
 
-        if (FAILED(hr) || !capturedSRV) {
+        if (!capturedSRV) {
             m_Profiler.EndFrame();
             return;
         }
@@ -652,7 +775,7 @@ namespace DesktopOverlay {
         m_Renderer.BeginFrame();
 
         m_Pipeline.Execute(
-            capturedSRV.Get(),
+            capturedSRV,
             m_Renderer.GetBackBufferRTV(),
             m_Renderer.GetPingRTV(),
             m_Renderer.GetPingSRV(),
@@ -664,10 +787,15 @@ namespace DesktopOverlay {
             m_Height,
             m_Capture.GetWidth(),
             m_Capture.GetHeight(),
-            static_cast<uint32_t>(m_Capture.GetRotation())
+            static_cast<uint32_t>(m_Capture.GetRotation()),
+            m_Capture.IsHdr()
         );
 
-        m_Renderer.EndFrame(false);
+        if (!m_Renderer.EndFrame(false)) {
+            RecoverDevice();
+            m_Profiler.EndFrame();
+            return;
+        }
 
         if (!m_FirstFramePresented) {
             // Second present while visible forces DWM to compose the layered
@@ -680,12 +808,12 @@ namespace DesktopOverlay {
         ++m_FramesInWindow;
         LARGE_INTEGER nowQpc;
         QueryPerformanceCounter(&nowQpc);
-        const double elapsed = static_cast<double>(nowQpc.QuadPart - m_FpsWindowStart.QuadPart) /
-                               static_cast<double>(m_QpcFrequency.QuadPart);
+        const double elapsed = SecondsSinceWindowStart(nowQpc);
         if (elapsed >= 0.5) {
             m_MeasuredFps = static_cast<float>(m_FramesInWindow / elapsed);
             m_FramesInWindow = 0;
             m_FpsWindowStart = nowQpc;
+            m_FpsWindowStartTick = GetTickCount64();
         }
 
         m_Profiler.EndFrame();
@@ -700,6 +828,14 @@ namespace DesktopOverlay {
                     break;
                 }
             }
+
+            // Frame pacing: the loop used to present as fast as AcquireFrame
+            // would let it (unbounded rate). Time the frame and sleep the
+            // remainder of one refresh interval so presents are capped at
+            // the display refresh (m_TargetFrameIntervalMs, from the target
+            // monitor's real refresh rate; 60 Hz fallback).
+            LARGE_INTEGER frameStart = {};
+            QueryPerformanceCounter(&frameStart);
 
             while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_QUIT) {
@@ -720,6 +856,17 @@ namespace DesktopOverlay {
             }
 
             PublishStatus(false);
+
+            if (m_QpcFrequency.QuadPart > 0) {
+                LARGE_INTEGER frameEnd = {};
+                QueryPerformanceCounter(&frameEnd);
+                const double elapsedMs = static_cast<double>(frameEnd.QuadPart - frameStart.QuadPart) * 1000.0 /
+                                         static_cast<double>(m_QpcFrequency.QuadPart);
+                const double remainingMs = m_TargetFrameIntervalMs - elapsedMs;
+                if (remainingMs > 1.0) {
+                    Sleep(static_cast<DWORD>(remainingMs));
+                }
+            }
         }
 
         // Tell the control panel the engine is gone

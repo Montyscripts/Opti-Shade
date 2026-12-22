@@ -19,8 +19,8 @@ namespace DesktopOverlay {
 
     enum class ProcessingMode {
         LowLatency, // 1 fused pass, minimal latency
-        Balanced,   // Color + CAS Adaptive Sharpen + 3D LUT
-        Quality     // Full pipeline: Color + Clarity + LUT + CAS + Deband/Grain
+        Balanced,   // Color + CAS Adaptive Sharpen
+        Quality     // Full pipeline: Color + Clarity + CAS + Deband/Grain
     };
 
     enum class CaptureBackend {
@@ -52,8 +52,11 @@ namespace DesktopOverlay {
         float blacks;            // -1.0 to +1.0
 
         float whites;            // -1.0 to +1.0
-        float lutStrength;       // 0.0 to 1.0
-        uint32_t lutEnabled;     // 0 or 1
+        float reservedLut0;      // was lutStrength: the 3D LUT feature was
+        uint32_t reservedLut1;   // removed (never wired: no shader bind, no
+                                 // upload caller). Kept as padding so this
+                                 // struct stays 96 bytes and keeps the exact
+                                 // register layout the HLSL cbuffer expects.
         uint32_t debandEnabled;  // 0 or 1
 
         float vignetteIntensity; // 0.0 to 1.0
@@ -66,7 +69,12 @@ namespace DesktopOverlay {
                                   // into the 8-bit sRGB pipeline. 0 for normal SDR.
         float    dehaze;         // 0.0 to 1.0  (section 6)
         float    midtonePunch;   // 0.0 to 1.0  (section 6)
-        float    padding2;       // pad struct to 96 bytes (6 x 16-byte registers)
+        float    padding2;
+
+        float    intensity;      // 0.0 to 1.0 master blend (1.0 = full effect)
+        float    hdrTone;        // 0.0 to 1.0 filmic HDR-style tone curve
+        float    skinWarmth;     // -1.0 to +1.0, skin tones only
+        float    padding3;       // pad struct to 112 bytes (7 x 16-byte registers)
     };
 
     // 16-byte aligned constant buffer for AdaptiveSharpenPS.hlsl
@@ -86,9 +94,17 @@ namespace DesktopOverlay {
         float clarityRadius;         // Radius
         float clarityThreshold;      // Edge threshold
         float textureStrength;       // -1.0 (smooth) to +1.0 (texture), 0 = off
+
+        float localTone;             // 0.0 to 1.0 local tone mapping
+        float skinStructure;         // 0.0 to 1.0 skin-weighted detail boost
+        float skinSmoothness;        // 0.0 to 1.0 skin-weighted smoothing
+        float padding;               // pad struct to 32 bytes
     };
 
     struct EffectSettings {
+        // Master
+        float intensity = 1.0f;      // 0..1 (1 = full effect, 0 = original)
+
         // Color & Tone
         float exposure = 0.0f;
         float brightness = 0.0f;
@@ -122,12 +138,17 @@ namespace DesktopOverlay {
         float dehaze = 0.0f;            // 0..1
         float midtonePunch = 0.0f;      // 0..1
 
-        // 3D LUT
-        bool  lutEnabled = false;
-        float lutStrength = 1.0f;
-        std::wstring lutPath;
+        // Neural-style Tone & Skin (shader-based local enhancement)
+        float localTone = 0.0f;         // 0..1 local tone mapping (Clarity pass)
+        float hdrTone = 0.0f;           // 0..1 filmic HDR-style curve (Color pass)
+        float skinStructure = 0.0f;     // 0..1 skin-weighted detail (Clarity pass)
+        float skinSmoothness = 0.0f;    // 0..1 skin-weighted smoothing (Clarity pass)
+        float skinWarmth = 0.0f;        // -1..+1 skin-only warmth (Color pass)
 
         // Atmospheric
+        // NOTE: bloom is a web-preview-only effect. These two fields are
+        // kept so profile files round-trip, but no native shader consumes
+        // them — the UI labels bloom "(preview only)".
         bool  bloomEnabled = false;
         float bloomIntensity = 0.0f;
         bool  vignetteEnabled = false;
@@ -135,12 +156,49 @@ namespace DesktopOverlay {
         bool  debandEnabled = true;
         bool  grainEnabled = false;
         float grainIntensity = 0.0f;
+
+        // Exact-value equality: used by ShaderPipeline to skip constant
+        // buffer re-uploads when nothing changed since the last frame.
+        // (Inputs are clamped finite on ingest, so NaN can never sneak in
+        // and defeat the comparison.)
+        bool operator==(const EffectSettings& o) const {
+            return intensity == o.intensity &&
+                   exposure == o.exposure && brightness == o.brightness &&
+                   contrast == o.contrast && gamma == o.gamma &&
+                   saturation == o.saturation && vibrance == o.vibrance &&
+                   hue == o.hue && temperature == o.temperature &&
+                   tint == o.tint && highlights == o.highlights &&
+                   shadows == o.shadows && blacks == o.blacks &&
+                   whites == o.whites &&
+                   sharpenEnabled == o.sharpenEnabled &&
+                   sharpenStrength == o.sharpenStrength &&
+                   sharpenRadius == o.sharpenRadius &&
+                   sharpenThreshold == o.sharpenThreshold &&
+                   sharpenEdgeSensitivity == o.sharpenEdgeSensitivity &&
+                   clarityEnabled == o.clarityEnabled &&
+                   clarityStrength == o.clarityStrength &&
+                   clarityRadius == o.clarityRadius &&
+                   clarityThreshold == o.clarityThreshold &&
+                   textureStrength == o.textureStrength &&
+                   dehaze == o.dehaze && midtonePunch == o.midtonePunch &&
+                   localTone == o.localTone && hdrTone == o.hdrTone &&
+                   skinStructure == o.skinStructure &&
+                   skinSmoothness == o.skinSmoothness &&
+                   skinWarmth == o.skinWarmth &&
+                   bloomEnabled == o.bloomEnabled &&
+                   bloomIntensity == o.bloomIntensity &&
+                   vignetteEnabled == o.vignetteEnabled &&
+                   vignetteIntensity == o.vignetteIntensity &&
+                   debandEnabled == o.debandEnabled &&
+                   grainEnabled == o.grainEnabled &&
+                   grainIntensity == o.grainIntensity;
+        }
+        bool operator!=(const EffectSettings& o) const { return !(*this == o); }
     };
 
     struct PerformanceMetrics {
         double captureTimeMs = 0.0;
         double colorProcessingTimeMs = 0.0;
-        double lutProcessingTimeMs = 0.0;
         double clarityProcessingTimeMs = 0.0;
         double sharpenProcessingTimeMs = 0.0;
         double presentationTimeMs = 0.0;

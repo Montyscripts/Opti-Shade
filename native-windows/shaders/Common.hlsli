@@ -24,9 +24,9 @@ cbuffer CB_ColorEnhance : register(b0)
     float g_Blacks;
 
     float g_Whites;
-    float g_LutStrength;
-    uint  g_LutEnabled;
-    uint  g_DebandEnabled;
+    float g_ReservedLut0; // was g_LutStrength: 3D LUT feature removed (never
+    uint  g_ReservedLut1; // wired). Padding only — keeps the 96-byte layout
+    uint  g_DebandEnabled; // the C++ CBColorEnhance struct uploads.
 
     float g_VignetteIntensity;
     float g_FilmGrainIntensity;
@@ -38,6 +38,11 @@ cbuffer CB_ColorEnhance : register(b0)
     float  g_Dehaze;
     float  g_MidtonePunch;
     float  g_PaddingColorEnhance;
+
+    float g_Intensity;       // 0..1 master blend (1 = full effect)
+    float g_HdrTone;         // 0..1 filmic HDR-style tone curve strength
+    float g_SkinWarmth;      // -1..+1 warmth shift on skin tones only
+    float g_PaddingColorEnhance2;
 };
 
 cbuffer CB_Sharpen : register(b1)
@@ -57,6 +62,11 @@ cbuffer CB_Clarity : register(b2)
     float g_ClarityRadius;
     float g_ClarityThreshold;
     float g_Texture;
+
+    float g_LocalTone;       // 0..1 local tone mapping strength
+    float g_SkinStructure;   // 0..1 skin-weighted detail boost
+    float g_SkinSmoothness;  // 0..1 skin-weighted smoothing
+    float g_PaddingClarity;
 };
 
 struct VS_Output
@@ -100,6 +110,29 @@ float3 LinearToSRGB(float3 c)
     float3 lo = c * 12.92;
     float3 hi = 1.055 * pow(c, 1.0 / 2.4) - 0.055;
     return lerp(hi, lo, step(c, 0.0031308));
+}
+
+// Soft skin-tone mask (Kovac-style rules, smoothed): ~1 on skin-coloured
+// pixels, ~0 elsewhere. Used to weight the Skin & Faces controls so they
+// reshape faces without touching the rest of the picture.
+float SkinMask(float3 c)
+{
+    float mx = max(c.r, max(c.g, c.b));
+    float mn = min(c.r, min(c.g, c.b));
+    float m1 = smoothstep(0.30, 0.45, c.r);            // red channel clearly present
+    float m2 = smoothstep(0.02, 0.10, c.r - c.g);      // red above green
+    float m3 = smoothstep(0.00, 0.06, c.g - c.b);      // green at/above blue
+    float m4 = 1.0 - smoothstep(0.35, 0.60, mx - mn);  // not wildly saturated
+    float m5 = smoothstep(0.08, 0.20, mx);             // not near-black
+    return saturate(m1 * m2 * m3 * m4 * m5);
+}
+
+// Filmic HDR-style tone curve: identity in the shadows, a gentle midtone
+// bend, and a soft shoulder so highlights roll off instead of clipping.
+float3 FilmicTone(float3 c)
+{
+    float3 x = saturate(c);
+    return x * (1.0 + 0.25 * x) / (1.0 + 0.45 * x);
 }
 
 float TriDither(float2 uv)

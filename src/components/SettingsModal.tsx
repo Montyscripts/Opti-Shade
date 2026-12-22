@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Keyboard,
@@ -7,7 +7,6 @@ import {
   MousePointer,
   Terminal,
   Download,
-  Power,
   Sliders,
   Cpu,
   CheckCircle2,
@@ -18,7 +17,8 @@ import {
   RotateCcw,
   Sparkles
 } from 'lucide-react';
-import { HotkeyConfig, ProcessingMode, EnhancementProfile, ShaderParameters } from '../types';
+import { HotkeyConfig, ProcessingMode, EnhancementProfile } from '../types';
+import { loadClickThrough, loadSelectedMonitor, saveMonitorSettings } from '../utils/monitorSettings';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -33,7 +33,6 @@ interface SettingsModalProps {
   activeProfileId?: string;
   profiles?: EnhancementProfile[];
   onSelectProfile?: (profileId: string) => void;
-  currentParams?: ShaderParameters;
   onOpenSaveModal?: () => void;
   onExportProfile?: () => void;
   onImportProfile?: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -53,7 +52,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   activeProfileId,
   profiles = [],
   onSelectProfile,
-  currentParams,
   onOpenSaveModal,
   onExportProfile,
   onImportProfile,
@@ -61,16 +59,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'presets' | 'hardware' | 'hotkeys' | 'engine'>(initialTab);
   const [config, setConfig] = useState<HotkeyConfig>(hotkeys);
-  const [selectedMonitor, setSelectedMonitor] = useState<number>(0);
-  const [clickThrough, setClickThrough] = useState<boolean>(true);
+  const [selectedMonitor, setSelectedMonitor] = useState<number>(loadSelectedMonitor);
+  const [clickThrough, setClickThrough] = useState<boolean>(loadClickThrough);
   const [showArchNotes, setShowArchNotes] = useState<boolean>(false);
 
-  // Sync activeTab when initialTab changes or modal opens
-  React.useEffect(() => {
+  // Sync local state when the modal opens: the hotkeys may have been changed
+  // by the HotkeyModal since this modal last rendered, and the saved monitor /
+  // click-through choices may have changed too. Without this the form edits
+  // a stale snapshot and overwrites the other modal's save.
+  useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
+      setConfig(hotkeys);
+      setSelectedMonitor(loadSelectedMonitor());
+      setClickThrough(loadClickThrough());
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, hotkeys]);
 
   if (!isOpen) return null;
 
@@ -79,6 +83,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveHotkeys(config);
+    saveMonitorSettings(selectedMonitor, clickThrough);
     onClose();
   };
 
@@ -236,10 +241,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-full bg-black/90 border border-[#00ff66]/40 text-[#00ff66] font-semibold text-xs rounded-xl p-2.5 focus:outline-none focus:border-[#00ff66] focus:ring-1 focus:ring-[#00ff66]/50 transition-all cursor-pointer shadow-[inset_0_1px_2px_rgba(0,0,0,0.8)]"
                 >
                   {profiles.map((p) => {
-                    const displayName = p.id === 'hdr_enhancement' ? 'HDR Dynamic Expand Default' : p.name;
                     return (
                       <option key={p.id} value={p.id} className="bg-[#0b0e17] text-white">
-                        {displayName} {!p.isBuiltin ? '★ (Custom)' : ''}
+                        {p.name} {!p.isBuiltin ? '★ (Custom)' : ''}
                       </option>
                     );
                   })}
@@ -250,7 +254,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {profiles.map((p) => {
                   const isSelected = p.id === activeProfileId;
-                  const displayName = p.id === 'hdr_enhancement' ? 'HDR Dynamic Expand Default' : p.name;
                   return (
                     <button
                       key={p.id}
@@ -263,7 +266,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <div className="flex items-center gap-2 truncate">
                         <span className="font-semibold text-xs text-white truncate">
-                          {displayName}
+                          {p.name}
                         </span>
                         {!p.isBuiltin && <span className="text-amber-400 text-[10px] shrink-0">★</span>}
                       </div>
