@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" width="128" alt="Opti-Shade" />
+</p>
+
 <div align="center">
   <h1 align="center">OptiShade</h1>
   <h4 align="center">Real-Time, Offline GPU Desktop Visual Enhancement Overlay for Windows</h4>
