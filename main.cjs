@@ -481,7 +481,7 @@ app.whenReady().then(() => {
   win = new BrowserWindow({
     title: '',
     width: 1600,
-    height: 1000,
+    height: 790,
     autoHideMenuBar: true,
     backgroundColor: '#07080c',
     icon: path.join(__dirname, 'assets', 'blank.png'),

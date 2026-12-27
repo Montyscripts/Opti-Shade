@@ -27,7 +27,7 @@
     "dist": "electron-builder --win"
   },
   "type": "module",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "build": {
     "appId": "com.montyscripts.optishade",
     "productName": "Opti-Shade",
