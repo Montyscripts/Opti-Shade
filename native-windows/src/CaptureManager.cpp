@@ -383,13 +383,4 @@ namespace DesktopOverlay {
         return InitDesktopDuplication(adapterIndex, outputIndex);
     }
 
-    bool CaptureManager::SetTargetWindow(HWND hwnd) {
-        m_TargetWindow = hwnd;
-        return true;
-    }
-
-    void CaptureManager::SetCaptureBackend(CaptureBackend backend) {
-        m_Backend = backend;
-    }
-
 } // namespace DesktopOverlay

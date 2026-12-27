@@ -10,7 +10,8 @@ import {
   Upload,
   Zap
 } from 'lucide-react';
-import { EnhancementProfile } from '../types';
+import { EnhancementProfile, HotkeySets } from '../types';
+import { getHotkeySet, specToLabel } from '../utils/hotkeys';
 
 // Opti-Shade is a control panel for the native GPU overlay — there is no
 // in-app preview. This bar owns the preset picker and profile actions, and
@@ -19,20 +20,24 @@ import { EnhancementProfile } from '../types';
 interface ViewportComparisonProps {
   enhancementEnabled: boolean;
   overlayRunning?: boolean;
+  hotkeySets?: HotkeySets;
   activeProfileId?: string;
   profiles?: EnhancementProfile[];
   onSelectProfile?: (profileId: string) => void;
   onOpenSaveModal?: () => void;
   onImportProfile?: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  onOpenSettings?: (tab?: 'presets' | 'hardware' | 'hotkeys' | 'engine') => void;
+  onOpenSettings?: (tab?: 'presets' | 'hotkeys' | 'engine') => void;
   isUiHidden?: boolean;
   onToggleHideUi?: () => void;
   onExit?: () => void;
+  /** Rendered in the middle of the status card (the tuning controls). */
+  children?: React.ReactNode;
 }
 
 export const ViewportComparison: React.FC<ViewportComparisonProps> = ({
   enhancementEnabled,
   overlayRunning,
+  hotkeySets,
   activeProfileId,
   profiles,
   onSelectProfile,
@@ -41,7 +46,8 @@ export const ViewportComparison: React.FC<ViewportComparisonProps> = ({
   onOpenSettings,
   isUiHidden,
   onToggleHideUi,
-  onExit
+  onExit,
+  children
 }) => {
   const [isPresetMenuOpen, setIsPresetMenuOpen] = useState<boolean>(false);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
@@ -112,7 +118,7 @@ export const ViewportComparison: React.FC<ViewportComparisonProps> = ({
                   <span className="w-2 h-2 rounded-full bg-[#00ff66] shadow-[0_0_8px_rgba(0,255,102,0.9)] animate-pulse shrink-0" />
                   <span className="text-zinc-400 text-xs font-semibold uppercase tracking-wider hidden sm:inline shrink-0">Preset:</span>
                   <span className="font-bold text-[#00ff66] truncate max-w-[140px] sm:max-w-[190px] md:max-w-[220px]">
-                    {activeProfile?.name || 'HDR Dynamic Expand'}
+                    {activeProfile?.name || 'HDR Pop'}
                   </span>
                 </div>
                 <ChevronDown className={`w-3.5 h-3.5 text-[#00ff66] shrink-0 transition-transform duration-200 ${isPresetMenuOpen ? 'rotate-180' : ''}`} />
@@ -230,25 +236,33 @@ export const ViewportComparison: React.FC<ViewportComparisonProps> = ({
         </div>
       </div>
 
-      {/* Status card: the overlay is the display — this just reports it */}
+      {/* Status card: tuning controls in the middle, live status at the bottom */}
       <div className="relative z-10 w-full bg-[#050608] rounded-2xl border border-white/[0.08] shadow-[0_25px_50px_-12px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.04)] px-6 py-8 flex flex-col items-center justify-center gap-3 text-center">
+        {children && <div className="w-full text-left">{children}</div>}
         <div className="w-11 h-11 rounded-2xl bg-[#00ff66]/10 border border-[#00ff66]/30 flex items-center justify-center text-[#00ff66] shadow-[0_0_18px_rgba(0,255,102,0.25)]">
           <Zap className="w-5 h-5" />
         </div>
         <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${overlayRunning ? 'bg-[#00ff66] shadow-[0_0_8px_rgba(0,255,102,0.9)] animate-pulse' : 'bg-zinc-600'}`} />
+          <span className={`w-2 h-2 rounded-full ${overlayRunning && enhancementEnabled ? 'bg-[#00ff66] shadow-[0_0_8px_rgba(0,255,102,0.9)] animate-pulse' : 'bg-zinc-600'}`} />
           <span className="text-sm font-semibold text-white font-display">
-            {overlayRunning ? 'Enhancement is live on your screen' : 'Enhancement is off'}
+            {overlayRunning
+              ? enhancementEnabled
+                ? 'Enhancement is live on your screen'
+                : 'Overlay is running — effects are bypassed'
+              : 'Enhancement is off'}
           </span>
         </div>
         <p className="text-xs text-zinc-400 max-w-md leading-relaxed">
           OptiShade enhances your actual screen through the native GPU overlay — there is no
           in-app preview. Pick a preset above, tune the sliders below, and your screen updates
-          live. Active preset: <span className="text-[#00ff66] font-semibold">{activeProfile?.name || 'HDR Dynamic Expand'}</span>
+          live. Active preset: <span className="text-[#00ff66] font-semibold">{activeProfile?.name || 'HDR Pop'}</span>
         </p>
         <p className="text-[11px] text-zinc-500 max-w-md leading-relaxed">
           One screen? Alt-Tab between this panel and your game or video freely — the panel itself
-          is never enhanced, and Ctrl+Alt+E toggles the enhancement from anywhere.
+          is never enhanced
+          {hotkeySets
+            ? `, and ${specToLabel(getHotkeySet(hotkeySets, 0).toggleKey)} toggles the enhancement from anywhere.`
+            : '.'}
         </p>
       </div>
     </div>

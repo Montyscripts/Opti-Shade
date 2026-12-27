@@ -57,14 +57,22 @@ namespace DesktopOverlay {
         };
 
         UINT createFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-        // Always try the debug/validation layer first, not just in _DEBUG
-        // builds: build.bat only ever produces a Release binary, so the old
-        // #if defined(_DEBUG) guard meant this path was never reachable and
-        // every D3D11 validation warning/error was silently lost. If the
-        // "Graphics Tools" optional Windows feature isn't installed this
-        // just fails and falls through to the plain device below, so it's
-        // free to leave on.
+        // Debug/validation layer: _DEBUG builds always, Release builds only
+        // when OPTISHADE_D3D_DEBUG=1 is set for diagnostics. It used to be
+        // requested unconditionally in Release too — harmless where the
+        // "Graphics Tools" feature is absent (creation just falls through),
+        // but on machines that DO have it (dev/gamer PCs), every D3D call
+        // in the per-frame hot loop paid validation overhead in a product
+        // whose pitch is low latency.
+#if defined(_DEBUG)
         createFlags |= D3D11_CREATE_DEVICE_DEBUG;
+#else
+        {
+            wchar_t dbgEnv[4] = {};
+            if (GetEnvironmentVariableW(L"OPTISHADE_D3D_DEBUG", dbgEnv, 4) > 0 && dbgEnv[0] == L'1')
+                createFlags |= D3D11_CREATE_DEVICE_DEBUG;
+        }
+#endif
 
         ComPtr<ID3D11Device> baseDevice;
         ComPtr<ID3D11DeviceContext> baseContext;
@@ -246,19 +254,30 @@ namespace DesktopOverlay {
 
         HRESULT hr = m_SwapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
         if (FAILED(hr)) {
-            // Recovery: keep the OLD dimensions recorded so the caller's
-            // size check sees a mismatch next frame and retries the resize
-            // instead of silently presenting a black screen forever.
+            // The swap chain is still at the OLD size, but the targets were
+            // already released above. Recreate them at the old size so the
+            // renderer keeps presenting instead of drawing into null views
+            // forever (the old code only restored m_Width/m_Height, and if
+            // the requested size ever returned to the old value the early
+            // return at the top reported success with no targets at all).
+            CreateRenderTargets(oldWidth, oldHeight);
             m_Width = oldWidth;
             m_Height = oldHeight;
-            OutputDebugStringW(L"[OptiShade] ResizeBuffers failed; will retry on the next frame.\n");
+            OutputDebugStringW(L"[OptiShade] ResizeBuffers failed; targets restored at the old size, will retry.\n");
             return false;
         }
 
         if (!CreateRenderTargets(width, height)) {
-            m_Width = oldWidth;
-            m_Height = oldHeight;
-            OutputDebugStringW(L"[OptiShade] CreateRenderTargets failed after resize; will retry on the next frame.\n");
+            // The swap chain moved to the new size but its targets could
+            // not be created: retry once, then roll the swap chain back to
+            // the old size and rebuild there. Never return with no targets.
+            if (!CreateRenderTargets(width, height)) {
+                m_SwapChain->ResizeBuffers(0, oldWidth, oldHeight, DXGI_FORMAT_UNKNOWN, 0);
+                CreateRenderTargets(oldWidth, oldHeight);
+                m_Width = oldWidth;
+                m_Height = oldHeight;
+            }
+            OutputDebugStringW(L"[OptiShade] CreateRenderTargets failed after resize; recovered at a valid size.\n");
             return false;
         }
         return true;

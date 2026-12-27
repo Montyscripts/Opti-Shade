@@ -45,10 +45,10 @@ set(HEADERS
 # the HDR linear-to-sRGB path, or one path silently renders wrong. The
 # checks below fail the configure if either side loses the shared pieces.
 # (A third copy used to live at repo-root shaders/; it drifted stale and
-# was deleted. build.bat still xcopy's the shaders to the repo root after
-# a build — remove that step there, or the stale copy comes back.)
+# was deleted. build.bat copies the built shaders back into
+# native-windows/shaders — the canonical source folder — not the root.)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../shaders)
-    message(WARNING "Stale repo-root shaders/ exists; the canonical shaders are native-windows/shaders/ — delete the root copy (and the xcopy step in build.bat that recreates it).")
+    message(WARNING "Stale repo-root shaders/ exists; the canonical shaders are native-windows/shaders/ — delete the root copy.")
 endif()
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/ShaderPipeline.cpp SHADER_PIPELINE_SRC)
 foreach(_marker LinearToSRGB g_SourceIsLinear g_ReservedLut0)
@@ -95,4 +95,11 @@ add_custom_command(TARGET DesktopVisualEnhanceOverlay POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders
         $<TARGET_FILE_DIR:DesktopVisualEnhanceOverlay>/shaders
+    # The engine loads config/default_profiles.json from beside the exe;
+    # copy it too, so an exe run straight from the build output uses the
+    # shipped profiles instead of silently falling back to built-ins.
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:DesktopVisualEnhanceOverlay>/config
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/config
+        $<TARGET_FILE_DIR:DesktopVisualEnhanceOverlay>/config
 )

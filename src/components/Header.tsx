@@ -2,13 +2,12 @@ import React from 'react';
 import {
   Zap,
   Sliders,
-  Code2,
   Settings
 } from 'lucide-react';
 
 interface HeaderProps {
-  activeTab: 'viewport' | 'profiles' | 'code';
-  setActiveTab: (tab: 'viewport' | 'profiles' | 'code') => void;
+  activeTab: 'viewport' | 'profiles';
+  setActiveTab: (tab: 'viewport' | 'profiles') => void;
   onOpenSettingsModal?: () => void;
 }
 
@@ -56,18 +55,6 @@ export const Header: React.FC<HeaderProps> = ({
               <Zap className={`w-3.5 h-3.5 ${activeTab === 'profiles' ? 'text-[#00ff66]' : 'text-zinc-500'}`} />
               <span>Profiles</span>
             </button>
-            <button
-              id="tab-code"
-              onClick={() => setActiveTab('code')}
-              className={`flex items-center gap-2 px-3.5 h-7 rounded-lg text-xs font-medium transition-all ${
-                activeTab === 'code'
-                  ? 'bg-[#00ff66]/15 text-[#00ff66] shadow-sm border border-[#00ff66]/30'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03] border border-transparent'
-              }`}
-            >
-              <Code2 className={`w-3.5 h-3.5 ${activeTab === 'code' ? 'text-[#00ff66]' : 'text-zinc-500'}`} />
-              <span>C++ Shaders</span>
-            </button>
           </nav>
         </div>
 
@@ -77,7 +64,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             id="btn-settings"
             onClick={onOpenSettingsModal}
-            title="Hardware Acceleration Settings & Engine Configuration"
+            title="Settings & Engine Configuration"
             className="h-9 flex items-center gap-2 px-3.5 text-xs text-zinc-200 hover:text-[#00ff66] bg-[#0b0e16]/80 hover:bg-[#00ff66]/10 rounded-xl border border-white/[0.08] hover:border-[#00ff66]/30 transition-all font-medium shadow-sm active:scale-95 group"
           >
             <Settings className="w-3.5 h-3.5 text-[#00ff66] group-hover:rotate-45 transition-transform duration-300" />
@@ -105,15 +92,6 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Zap className="w-3.5 h-3.5" />
           <span>Profiles</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('code')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${
-            activeTab === 'code' ? 'bg-[#00ff66]/15 text-[#00ff66]' : 'text-zinc-400'
-          }`}
-        >
-          <Code2 className="w-3.5 h-3.5" />
-          <span>C++ Shaders</span>
         </button>
       </div>
     </header>

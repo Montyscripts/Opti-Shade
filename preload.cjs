@@ -42,6 +42,9 @@ contextBridge.exposeInMainWorld('optiShade', {
   start: (state) => ipcRenderer.invoke('OVERLAY_START', state || {}),
   stop: () => ipcRenderer.invoke('OVERLAY_STOP'),
   apply: (state) => ipcRenderer.invoke('OVERLAY_APPLY', state || {}),
+  setHotkeys: (sets) => ipcRenderer.invoke('HOTKEYS_SET', sets || {}),
+  showProfileOSD: (name) => ipcRenderer.send('OSD_SHOW', String(name || '')),
+  quitApp: () => ipcRenderer.send('APP_QUIT'),
   windows: () => ipcRenderer.invoke('OVERLAY_WINDOWS'), // remote-desktop fix
 
   onStatus: (fn) => {

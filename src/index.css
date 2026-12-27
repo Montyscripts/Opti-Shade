@@ -111,48 +111,17 @@
   }
 }
 
-/* Matrix cyber green utility classes */
-.text-matrix {
-  color: #00ff66 !important;
+
+/* Thin dark scrollbar used by the preset dropdown (was referenced by
+   ViewportComparison with no rule defined anywhere). */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
 }
-
-.bg-matrix {
-  background-color: #00ff66 !important;
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
 }
-
-.border-matrix {
-  border-color: rgba(0, 255, 102, 0.35) !important;
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
 }
-
-.shadow-matrix {
-  box-shadow: 0 0 14px rgba(0, 255, 102, 0.5) !important;
-}
-
-.shadow-matrix-lg {
-  box-shadow: 0 0 24px rgba(0, 255, 102, 0.7), 0 0 6px rgba(0, 255, 102, 0.9) !important;
-}
-
-/* Subtle utility classes for masterwork glass and surfaces */
-.glass-panel {
-  background: rgba(13, 16, 23, 0.75);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-
-.glass-card {
-  background: rgba(10, 12, 18, 0.85);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.03);
-}
-
-.glass-pill {
-  background: rgba(18, 22, 32, 0.7);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-

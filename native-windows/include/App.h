@@ -63,6 +63,8 @@ namespace DesktopOverlay {
         void SetRemoteWindowTarget(unsigned long long hwndValue);
 
     private:
+        void UpdateFrameInterval();
+        void RefreshMonitors();
         void ProcessFrame();
         void ProcessFrameWindowMode();  // remote-desktop fix: single-window path
         void OnHotkeyAction(HotkeyAction action);
@@ -97,6 +99,16 @@ namespace DesktopOverlay {
         // Live settings pushed from the OptiShade control panel
         EffectSettings m_LiveSettings;
         bool m_UseLiveSettings = false;
+
+        // Profile-cycle intent for the control panel: while live settings
+        // are in use, the panel owns the profile list, so a profile hotkey
+        // bumps this counter instead of switching the engine's own list.
+        // Published in the status file; the panel cycles its own profiles
+        // and streams the result back.
+        unsigned long long m_CycleSeq = 0;
+        int m_CycleDir = 0;
+        long long m_LastCommandSeq = -1;
+        bool m_HotkeyError = false;
 
         // The overlay window stays hidden until a real frame has been presented,
         // so the user never sees an empty black surface covering the desktop.

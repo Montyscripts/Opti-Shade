@@ -44,6 +44,20 @@ namespace DesktopOverlay {
         // Applied by App via ProfileManager; out-of-range indices are ignored.
         bool hasProfile = false;
         int profileIndex = -1;
+
+        // User-configurable hotkeys: hotkey_* keys carry spec strings like
+        // "Ctrl+Alt+E" (an empty value unbinds the action). hasHotkeys is set
+        // when the file carried at least one hotkey_* key; App hands the
+        // specs to HotkeyManager, which re-registers only what changed.
+        bool hasHotkeys = false;
+        std::string hotkeyToggle;
+        std::string hotkeyEmergency;
+        std::string hotkeyNextProfile;
+        std::string hotkeyPrevProfile;
+        std::string hotkeyNextMonitor;
+        std::string hotkeyPrevMonitor;
+        std::string hotkeyReset;
+        std::string hotkeyQuit;
     };
 
     class ControlChannel {

@@ -12,11 +12,8 @@
 // remote viewer then sees the enhanced window with no feedback loop. This is
 // the standard Windows.Graphics.Capture window-capture mechanism.
 //
-// NOT YET COMPILED/TESTED IN THIS DELIVERY: this file was written and reviewed
-// for correctness against the documented WGC interop pattern, but there is no
-// Windows/MSVC toolchain available where it was produced, so it has not been
-// built. Build with build.bat and send back the exact compiler output if it
-// does not compile cleanly - it will be fixed immediately.
+// Status: compiled and shipped since v1.0.1 (the stale "not yet compiled"
+// note that used to sit here was removed in the Dec 27, 2026 audit).
 // ==============================================================================
 
 #pragma once

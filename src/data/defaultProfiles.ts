@@ -53,11 +53,12 @@ export const DEFAULT_SHADER_PARAMS: ShaderParameters = {
 // (Faithful / Natural / Cinematic / Extreme), rebuilt with Opti-Shade's
 // own shader controls; the rest are aimed at common uses.
 //
-// The standalone native launcher keeps its own built-in list (see
-// ProfileManager.cpp / default_profiles.json, same names it has always
-// had); shared looks carry the same values there in native scale. Only
-// this studio list was restructured, because this is the list the app
-// shows — presets picked here are sent to the engine as plain values.
+// The native engine's built-in list (ProfileManager.cpp /
+// default_profiles.json) is THIS list — same names, same order, same
+// values in native scale (unified in the Dec 27, 2026 audit; the engine
+// previously carried a different set of names, so it could show a look
+// the panel had no name for). Presets picked here are also sent to the
+// engine as plain values while the panel drives.
 export const BUILTIN_PROFILES: EnhancementProfile[] = [
   {
     id: 'faithful',

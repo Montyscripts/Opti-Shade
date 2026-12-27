@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import {
   RotateCcw,
   Sliders,
@@ -9,10 +9,7 @@ import {
   Palette,
   Scan,
   Film,
-  Zap,
-  BookmarkPlus,
   Download,
-  Upload,
   RefreshCw,
   ChevronDown,
   ChevronUp,
@@ -25,10 +22,8 @@ interface ParameterControlsProps {
   onChange: (params: ShaderParameters) => void;
   onReset: () => void;
   activeProfile?: EnhancementProfile;
-  onOpenSaveModal?: () => void;
   onUpdateActiveProfile?: () => void;
   onExportProfile?: () => void;
-  onImportProfile?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   defaultExpanded?: boolean;
 }
 
@@ -45,7 +40,7 @@ const TAB_TOOLTIPS: Record<string, TabTooltip> = {
     id: 'pipeline_main',
     title: 'GPU Shader Pipeline Parameters',
     badge: 'Real-Time Graphics Engine',
-    whatItDoes: 'Controls live GPU post-processing effects applied to your display in real time with near-zero latency (< 0.5 ms). Six plain sections: Core, Tone, Structure, Skin & Faces, Color, and Screen. Every slider here drives a real shader control in the native overlay on your screen.',
+    whatItDoes: 'Controls live GPU post-processing effects applied to your display in real time. The shader pass itself adds well under a millisecond; slider changes are batched and reach the engine within a fraction of a second. Six plain sections: Core, Tone, Structure, Skin & Faces, Color, and Screen. Every slider here drives a real shader control in the native overlay on your screen.',
     howToUse: 'Pick a preset first (Profiles tab), then tune. Start with Intensity and Local Tone — those two do most of the work.'
   },
   core: {
@@ -104,10 +99,8 @@ export const ParameterControls: React.FC<ParameterControlsProps> = ({
   onChange,
   onReset,
   activeProfile,
-  onOpenSaveModal,
   onUpdateActiveProfile,
   onExportProfile,
-  onImportProfile,
   defaultExpanded = false
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(defaultExpanded);
@@ -263,7 +256,7 @@ export const ParameterControls: React.FC<ParameterControlsProps> = ({
             <h2 className="text-sm font-semibold text-white tracking-tight font-display flex flex-wrap items-center gap-2 group-hover:text-[#00ff66] transition-colors">
               GPU Shader Pipeline Parameters
               <span className="text-[10px] font-mono font-medium text-[#00ff66] bg-[#00ff66]/10 border border-[#00ff66]/30 px-2 py-0.5 rounded-full shadow-[0_0_8px_rgba(0,255,102,0.25)]">
-                Zero Latency
+                Low-Latency GPU
               </span>
               {activeProfile && (
                 <span className="text-[10px] font-mono text-zinc-300 bg-white/[0.05] border border-white/[0.08] px-2 py-0.5 rounded-full">
@@ -292,17 +285,6 @@ export const ParameterControls: React.FC<ParameterControlsProps> = ({
         </button>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {onOpenSaveModal && (
-            <button
-              onClick={onOpenSaveModal}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#00ff66]/15 hover:bg-[#00ff66]/25 text-[#00ff66] border border-[#00ff66]/40 text-xs font-semibold shadow-[0_0_10px_rgba(0,255,102,0.15)] transition-all"
-              title="Save current slider values as a new profile"
-            >
-              <BookmarkPlus className="w-3.5 h-3.5" />
-              <span>Save As Profile</span>
-            </button>
-          )}
-
           {isCustomProfile && onUpdateActiveProfile && (
             <button
               onClick={onUpdateActiveProfile}
@@ -323,22 +305,6 @@ export const ParameterControls: React.FC<ParameterControlsProps> = ({
               <Download className="w-3.5 h-3.5 text-zinc-400" />
               <span>Export</span>
             </button>
-          )}
-
-          {onImportProfile && (
-            <label
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] text-zinc-300 hover:text-white border border-white/[0.06] text-xs font-medium transition-all cursor-pointer"
-              title="Import saved profile JSON"
-            >
-              <Upload className="w-3.5 h-3.5 text-zinc-400" />
-              <span>Import</span>
-              <input
-                type="file"
-                accept=".json"
-                onChange={onImportProfile}
-                className="hidden"
-              />
-            </label>
           )}
 
           <button
@@ -486,6 +452,12 @@ export const ParameterControls: React.FC<ParameterControlsProps> = ({
                   <HelpCircle className="w-3 h-3" />
                 </span>
               </span>
+            </div>
+            {/* Deband's own row: the toggle used to sit on the subheading
+                line, where it read as a master switch for Vignette and
+                Film Grain too. It only controls Debanding. */}
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-zinc-300">Debanding</span>
               {renderToggle(params.debandEnabled, (state) => update('debandEnabled', state), false)}
             </div>
             {renderSlider('p-vignette', 'Vignette Intensity', params.vignetteIntensity, 0, 100, 1, 0, '%', (v) => {

@@ -1,36 +1,23 @@
-import React, { useState, useEffect } from 'react';
-import { Power, RotateCcw, X, Monitor, CheckCircle2, AlertTriangle } from 'lucide-react';
+import React from 'react';
+import { Power, RotateCcw, X, Monitor, AlertTriangle } from 'lucide-react';
 
 interface ExitModalProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirmExit: () => void;
-  onResetGammaOnly: () => void;
+  onResetSettingsOnly: () => void;
 }
 
 export const ExitModal: React.FC<ExitModalProps> = ({
   isOpen,
   onClose,
   onConfirmExit,
-  onResetGammaOnly
+  onResetSettingsOnly
 }) => {
-  const [hasExited, setHasExited] = useState<boolean>(false);
-
-  // Reset the success screen whenever the modal reopens, so a second open
-  // starts from the confirm screen instead of the stale "terminated" one.
-  useEffect(() => {
-    if (isOpen) setHasExited(false);
-  }, [isOpen]);
-
   if (!isOpen) return null;
 
-  const handleExit = () => {
-    setHasExited(true);
-    onConfirmExit();
-  };
-
   const handleReset = () => {
-    onResetGammaOnly();
+    onResetSettingsOnly();
     onClose();
   };
 
@@ -45,87 +32,60 @@ export const ExitModal: React.FC<ExitModalProps> = ({
           <X className="w-5 h-5" />
         </button>
 
-        {!hasExited ? (
-          <>
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shadow-[0_0_15px_rgba(239,68,68,0.25)]">
-                <Power className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-white tracking-tight font-display">
-                  Exit OptiShade Overlay
-                </h3>
-                <p className="text-xs text-zinc-400">
-                  Restore hardware displays and terminate active overlay session
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3 my-5 text-xs text-zinc-300 bg-black/40 border border-white/[0.06] rounded-xl p-4">
-              <div className="flex items-start gap-2.5">
-                <Monitor className="w-4 h-4 text-[#00ff66] shrink-0 mt-0.5" />
-                <span>
-                  <strong>Hardware Gamma Restore:</strong> All connected monitors will be cleanly restored to standard Windows factory gamma calibration.
-                </span>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  <strong>Process Termination:</strong> Any background overlay processes or local listeners will be closed with zero leftover background tasks.
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5 mt-6 pt-4 border-t border-white/[0.06]">
-              <button
-                onClick={onClose}
-                className="w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/[0.05] transition-colors order-3 sm:order-1"
-              >
-                Cancel
-              </button>
-
-              <button
-                onClick={handleReset}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 hover:text-white border border-white/[0.08] transition-all order-2"
-                title="Reset display color ramps without closing the application"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-                Reset Gamma Only
-              </button>
-
-              <button
-                onClick={handleExit}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white shadow-[0_0_20px_rgba(239,68,68,0.4)] transition-all order-1 sm:order-3"
-              >
-                <Power className="w-3.5 h-3.5" />
-                Exit & Restore Displays
-              </button>
-            </div>
-          </>
-        ) : (
-          <div className="py-6 text-center space-y-4">
-            <div className="w-12 h-12 rounded-full bg-[#00ff66]/15 border border-[#00ff66]/40 flex items-center justify-center text-[#00ff66] mx-auto shadow-[0_0_20px_rgba(0,255,102,0.3)]">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-            <h3 className="text-base font-bold text-white">
-              Overlay Terminated & Restored
-            </h3>
-            <p className="text-xs text-zinc-400 max-w-sm mx-auto">
-              Hardware gamma ramps across all connected displays have been restored to standard factory calibration.
-            </p>
-            <div className="pt-2">
-              <button
-                onClick={() => {
-                  window.close();
-                  onClose();
-                }}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.12] text-white border border-white/[0.1] transition-all"
-              >
-                Close Window
-              </button>
-            </div>
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shadow-[0_0_15px_rgba(239,68,68,0.25)]">
+            <Power className="w-5 h-5" />
           </div>
-        )}
+          <div>
+            <h3 className="text-lg font-bold text-white tracking-tight font-display">
+              Exit OptiShade
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Stop the overlay engine and close the application
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-3 my-5 text-xs text-zinc-300 bg-black/40 border border-white/[0.06] rounded-xl p-4">
+          <div className="flex items-start gap-2.5">
+            <Monitor className="w-4 h-4 text-[#00ff66] shrink-0 mt-0.5" />
+            <span>
+              <strong>Screen returns to normal:</strong> the enhancement is an overlay drawn on top of your desktop. The moment it stops, your screen is exactly as Windows renders it — OptiShade never changes Windows gamma ramps or display settings.
+            </span>
+          </div>
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              <strong>Everything closes:</strong> all overlay engine processes are terminated and the app exits — no leftover background processes.
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5 mt-6 pt-4 border-t border-white/[0.06]">
+          <button
+            onClick={onClose}
+            className="w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/[0.05] transition-colors order-3 sm:order-1"
+          >
+            Cancel
+          </button>
+
+          <button
+            onClick={handleReset}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 hover:text-white border border-white/[0.08] transition-all order-2"
+            title="Restore the active profile's saved settings without closing the application"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+            Reset Settings
+          </button>
+
+          <button
+            onClick={onConfirmExit}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white shadow-[0_0_20px_rgba(239,68,68,0.4)] transition-all order-1 sm:order-3"
+          >
+            <Power className="w-3.5 h-3.5" />
+            Exit OptiShade
+          </button>
+        </div>
       </div>
     </div>
   );

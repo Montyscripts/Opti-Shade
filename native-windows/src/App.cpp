@@ -173,18 +173,8 @@ namespace DesktopOverlay {
             m_Height = static_cast<uint32_t>(GetSystemMetrics(SM_CYSCREEN));
         }
 
-        // Frame pacing target from the target monitor's real refresh rate
-        // (EnumDisplaySettings); 60 Hz when it cannot be determined.
-        {
-            DEVMODEW dm = {};
-            dm.dmSize = sizeof(dm);
-            if (!m_Monitors.empty() &&
-                EnumDisplaySettingsW(m_Monitors[m_TargetMonitorIndex].deviceName.c_str(),
-                                     ENUM_CURRENT_SETTINGS, &dm) &&
-                dm.dmDisplayFrequency > 0 && dm.dmDisplayFrequency < 1000) {
-                m_TargetFrameIntervalMs = 1000.0 / static_cast<double>(dm.dmDisplayFrequency);
-            }
-        }
+        // Frame pacing target from the target monitor's real refresh rate.
+        UpdateFrameInterval();
 
         // ---- Overlay window (topmost, click-through, excluded from capture)
         if (!m_Overlay.Create(hInstance, m_PosX, m_PosY, static_cast<int>(m_Width), static_cast<int>(m_Height))) {
@@ -209,7 +199,8 @@ namespace DesktopOverlay {
                     m_Renderer.GetContext(),
                     targetMon.adapterIndex,
                     targetMon.outputIndex)) {
-                // Retried automatically on the next enable / monitor switch
+                // Not fatal: CaptureManager::AcquireFrame lazily re-inits
+                // duplication on the first frame request (500 ms throttle).
             }
         }
 
@@ -253,7 +244,14 @@ namespace DesktopOverlay {
         }
 
         // ---- Live control channel ------------------------------------------
-        m_Control.Initialize(controlDir);
+        // Checked: if the channel cannot be created, this overlay could
+        // never receive commands and never publish status — the panel
+        // would show "not running" while the screen stays enhanced, with
+        // only hotkeys able to stop it. Fail startup instead.
+        if (!m_Control.Initialize(controlDir)) {
+            OutputDebugStringW(L"[OptiShade] Control channel failed to initialize; exiting.\n");
+            return false;
+        }
 
         m_IsRunning = true;
         SetEnhancementEnabled(true);
@@ -328,12 +326,22 @@ namespace DesktopOverlay {
             ToggleEnhancement();
             break;
         case HotkeyAction::NextProfile:
-            m_UseLiveSettings = false;
-            NextProfile();
+            if (m_UseLiveSettings) {
+                // The control panel owns the profile list: report the cycle
+                // intent and let it switch + stream the new profile back.
+                ++m_CycleSeq;
+                m_CycleDir = 1;
+            } else {
+                NextProfile();
+            }
             break;
         case HotkeyAction::PrevProfile:
-            m_UseLiveSettings = false;
-            PrevProfile();
+            if (m_UseLiveSettings) {
+                ++m_CycleSeq;
+                m_CycleDir = -1;
+            } else {
+                PrevProfile();
+            }
             break;
         case HotkeyAction::ResetEffects:
             m_UseLiveSettings = false;
@@ -393,6 +401,44 @@ namespace DesktopOverlay {
         SetTargetMonitor(prev);
     }
 
+    void App::UpdateFrameInterval() {
+        // Frame pacing target from the target monitor's real refresh rate
+        // (EnumDisplaySettings); keeps the previous value when it cannot
+        // be determined (60 Hz default at startup).
+        DEVMODEW dm = {};
+        dm.dmSize = sizeof(dm);
+        if (!m_Monitors.empty() && m_TargetMonitorIndex < m_Monitors.size() &&
+            EnumDisplaySettingsW(m_Monitors[m_TargetMonitorIndex].deviceName.c_str(),
+                                 ENUM_CURRENT_SETTINGS, &dm) &&
+            dm.dmDisplayFrequency > 0 && dm.dmDisplayFrequency < 1000) {
+            m_TargetFrameIntervalMs = 1000.0 / static_cast<double>(dm.dmDisplayFrequency);
+        }
+    }
+
+    void App::RefreshMonitors() {
+        // The display topology changed (WM_DISPLAYCHANGE): the monitor
+        // list, capture indices and pacing built at startup may describe
+        // a desktop that no longer exists. Re-enumerate, clamp the
+        // target, and force a re-aim so geometry/capture follow.
+        auto fresh = EnumerateDxgiOutputs();
+        if (fresh.empty()) return;  // keep the old list rather than none
+        m_Monitors = fresh;
+        uint32_t target = m_TargetMonitorIndex;
+        if (target >= m_Monitors.size()) target = 0;
+        // Prime the primary display when the old target vanished.
+        if (m_TargetMonitorIndex >= m_Monitors.size()) {
+            for (size_t i = 0; i < m_Monitors.size(); ++i) {
+                if (m_Monitors[i].isPrimary) { target = static_cast<uint32_t>(i); break; }
+            }
+        }
+        UpdateFrameInterval();
+        // Force SetTargetMonitor past its same-index early return: the
+        // geometry behind the same index may have changed.
+        m_TargetMonitorIndex = UINT32_MAX;
+        SetTargetMonitor(target);
+        PublishStatus(true);
+    }
+
     bool App::SetTargetMonitor(uint32_t monitorIndex) {
         if (m_Monitors.empty()) return false;
         if (monitorIndex >= m_Monitors.size()) return false;
@@ -413,6 +459,7 @@ namespace DesktopOverlay {
         m_Height = m.height;
 
         m_Capture.SetTargetMonitor(m.adapterIndex, m.outputIndex);
+        UpdateFrameInterval();
 
         if (m_Capture.GetDesktopWidth() > 0 && m_Capture.GetDesktopHeight() > 0) {
             m_Width = m_Capture.GetDesktopWidth();
@@ -542,7 +589,6 @@ namespace DesktopOverlay {
         const uint32_t winH = static_cast<uint32_t>(rect.bottom - rect.top);
         if (winW < 16 || winH < 16) { m_Profiler.EndFrame(); return; }  // minimised or not yet laid out
 
-        const uint32_t timeoutMs = m_FirstFramePresented ? 12 : 250;
         ID3D11Texture2D* capturedTexture = nullptr;
         if (!m_WindowCapture.AcquireFrame(&capturedTexture)) {
             m_Profiler.EndFrame();
@@ -623,6 +669,15 @@ namespace DesktopOverlay {
         LiveCommand cmd;
         if (!m_Control.Poll(cmd, CurrentSettings(), 40)) return;
 
+        // Sequence guard: the panel stamps every command write with a
+        // rising seq. The file-timestamp gate alone can let the same
+        // write through twice (same filesystem tick), so drop anything
+        // that is not newer than the last command actually applied.
+        if (cmd.seq >= 0) {
+            if (cmd.seq <= m_LastCommandSeq) return;
+            m_LastCommandSeq = cmd.seq;
+        }
+
         if (cmd.quit) {
             m_IsRunning = false;
             return;
@@ -665,6 +720,20 @@ namespace DesktopOverlay {
             SetRemoteWindowTarget(cmd.remoteWindowHwnd);
         }
 
+        if (cmd.hasHotkeys) {
+            // User bindings from the control panel; HotkeyManager only
+            // re-registers the specs that actually changed.
+            const std::string specs[8] = {
+                cmd.hotkeyToggle, cmd.hotkeyEmergency, cmd.hotkeyNextProfile,
+                cmd.hotkeyPrevProfile, cmd.hotkeyNextMonitor, cmd.hotkeyPrevMonitor,
+                cmd.hotkeyReset, cmd.hotkeyQuit
+            };
+            // Surface failures: a duplicate combo (or one owned by
+            // another app) used to fail silently and the binding was
+            // simply dead. PublishStatus reports it; the panel warns.
+            m_HotkeyError = !m_Hotkeys.ApplySpecs(specs);
+        }
+
         PublishStatus(true);
     }
 
@@ -683,6 +752,9 @@ namespace DesktopOverlay {
         out << "height=" << m_Height << "\n";
         out << "fps=" << m_MeasuredFps << "\n";
         out << "live=" << (m_UseLiveSettings ? 1 : 0) << "\n";
+        out << "cycleSeq=" << m_CycleSeq << "\n";
+        out << "cycleDir=" << m_CycleDir << "\n";
+        out << "hotkey_error=" << (m_HotkeyError ? 1 : 0) << "\n";
         out << "monitors=" << m_Monitors.size() << "\n";
         out << "remoteWindowHwnd=" << reinterpret_cast<unsigned long long>(m_RemoteWindowTarget) << "\n";
         out << "remoteVisible=" << (m_RemoteWindowTarget ? 1 : 0) << "\n";
@@ -848,6 +920,10 @@ namespace DesktopOverlay {
             }
 
             PollControlChannel();
+
+            if (m_Overlay.ConsumeDisplayChange()) {
+                RefreshMonitors();
+            }
 
             if (m_EnhancementActive) {
                 ProcessFrame();

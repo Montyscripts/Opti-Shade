@@ -1,13 +1,20 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Header } from './components/Header';
 import { RemoteViewToggle } from './components/RemoteViewToggle';
 import { ViewportComparison } from './components/ViewportComparison';
 import { ParameterControls } from './components/ParameterControls';
 import { ProfilesPanel } from './components/ProfilesPanel';
-import { NativeCodeViewer } from './components/NativeCodeViewer';
+
 import { NativeOverlayBar } from './components/NativeOverlayBar';
-import { useNativeOverlayStatus } from './utils/nativeOverlay';
-import { HotkeyModal } from './components/HotkeyModal';
+import {
+  applyNativeOverlay,
+  isNativeOverlaySupported,
+  pushHotkeySets,
+  quitApp,
+  showProfileOSD,
+  useNativeOverlayStatus
+} from './utils/nativeOverlay';
+import { eventMatchesSpec, getHotkeySet, loadHotkeySets, saveHotkeySets } from './utils/hotkeys';
 import { SettingsModal } from './components/SettingsModal';
 import { SaveProfileModal } from './components/SaveProfileModal';
 import { ExitModal } from './components/ExitModal';
@@ -16,10 +23,9 @@ import {
   ShaderParameters,
   EnhancementProfile,
   ProcessingMode,
-  HotkeyConfig
+  HotkeySets
 } from './types';
 import { DEFAULT_PROFILES, DEFAULT_SHADER_PARAMS } from './data/defaultProfiles';
-import { downloadNativeProjectZip } from './utils/zipExport';
 
 interface ChromeWebviewWindow {
   chrome?: { webview?: { postMessage: (message: string) => void } };
@@ -37,7 +43,7 @@ function postToWebview(payload: unknown): void {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'viewport' | 'profiles' | 'code'>('viewport');
+  const [activeTab, setActiveTab] = useState<'viewport' | 'profiles'>('viewport');
   const [enhancementEnabled, setEnhancementEnabled] = useState<boolean>(true);
   const overlayStatus = useNativeOverlayStatus();
   const overlayRunning = overlayStatus.processAlive && overlayStatus.running;
@@ -88,24 +94,105 @@ export default function App() {
   });
 
   const [params, setParams] = useState<ShaderParameters>(() => {
+    // Start from the RESTORED active profile's values, not always the HDR
+    // profile: read the same saved state the profiles/active-id state use,
+    // so the label and the streamed values agree after a restart.
+    try {
+      const savedId = localStorage.getItem('d3d11_active_profile');
+      const wantedId = savedId && savedId !== 'default' && savedId !== 'cinema' ? savedId : 'hdr_enhancement';
+      const savedProfiles = localStorage.getItem('d3d11_overlay_profiles');
+      const list: EnhancementProfile[] = savedProfiles ? JSON.parse(savedProfiles) : DEFAULT_PROFILES;
+      const found = list.find((p) => p.id === wantedId) || list.find((p) => p.id === 'hdr_enhancement') || list[0];
+      if (found) return { ...DEFAULT_SHADER_PARAMS, ...found.params };
+    } catch {
+      /* fall through to defaults */
+    }
     const defaultProfile = DEFAULT_PROFILES.find((p) => p.id === 'hdr_enhancement') || DEFAULT_PROFILES[0];
     return defaultProfile ? { ...defaultProfile.params } : { ...DEFAULT_SHADER_PARAMS };
   });
 
-  const [hotkeys, setHotkeys] = useState<HotkeyConfig>({
-    toggleKey: 'Ctrl+Alt+E',
-    nextProfileKey: 'Ctrl+Alt+Right',
-    prevProfileKey: 'Ctrl+Alt+Left',
-    resetKey: 'Ctrl+Alt+R',
-    emergencyKey: 'Ctrl+Alt+Esc',
-    cycleMonitorKey: 'Ctrl+Alt+M',
-    quitKey: 'Ctrl+Alt+Q'
+  const [hotkeySets, setHotkeySets] = useState<HotkeySets>(loadHotkeySets);
+
+  // Persist the sets and push them to the engine heads: a binding saved in
+  // Settings re-registers with Windows immediately, no overlay restart.
+  useEffect(() => {
+    saveHotkeySets(hotkeySets);
+    pushHotkeySets(hotkeySets);
+  }, [hotkeySets]);
+
+  // Live parameter streaming lives HERE, at app level, so it runs on every
+  // tab: picking a profile on the Profiles tab (or in Settings) changes the
+  // real screen immediately, not only after returning to Live Tuning.
+  useEffect(() => {
+    if (!isNativeOverlaySupported() || !overlayRunning) return;
+    applyNativeOverlay(params, {
+      enabled: enhancementEnabled,
+      mode: processingMode
+    });
+  }, [overlayRunning, params, enhancementEnabled, processingMode]);
+
+  // Profile switch pop-up (OSD): flash the profile name at the top of the
+  // screen whenever the active profile changes while the overlay is live.
+  const [profileOsdEnabled, setProfileOsdEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('optishade_profile_osd') !== '0';
+    } catch {
+      return true;
+    }
   });
 
-  const [isHotkeyModalOpen, setIsHotkeyModalOpen] = useState<boolean>(false);
+  useEffect(() => {
+    try {
+      localStorage.setItem('optishade_profile_osd', profileOsdEnabled ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  }, [profileOsdEnabled]);
+
+  const osdFirstRun = useRef(true);
+  useEffect(() => {
+    if (osdFirstRun.current) {
+      osdFirstRun.current = false;
+      return;
+    }
+    if (!profileOsdEnabled || !overlayRunning) return;
+    const active = profiles.find((p) => p.id === activeProfileId);
+    if (active) showProfileOSD(active.name);
+    // Fire on profile change only; the values above are read fresh from
+    // the render that carried the change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProfileId]);
+
+  // Follow profile-cycle hotkeys pressed while the panel is NOT focused:
+  // the engine reports the intent through its status file (cycleSeq), and
+  // the panel — which owns the profile list — performs the switch. A cycle
+  // the panel itself just made from its own keyboard handler is stamped in
+  // lastPanelCycleAt so the engine's echo of the same press is ignored.
+  const lastPanelCycleAt = useRef(0);
+  const cycleSeen = useRef<{ pid: number; seq: number }>({ pid: 0, seq: 0 });
+  useEffect(() => {
+    if (!overlayStatus.processAlive) {
+      cycleSeen.current = { pid: 0, seq: 0 };
+      return;
+    }
+    const pid = overlayStatus.cyclePid || 0;
+    const seq = overlayStatus.cycleSeq || 0;
+    if (cycleSeen.current.pid !== pid) {
+      cycleSeen.current = { pid, seq };
+      return;
+    }
+    if (seq === cycleSeen.current.seq) return;
+    const dir = overlayStatus.cycleDir < 0 ? -1 : 1;
+    cycleSeen.current = { pid, seq };
+    if (Date.now() - lastPanelCycleAt.current < 1200) return;
+    cycleProfile(dir);
+    // cycleProfile reads the latest profiles/activeProfileId from this
+    // render's closure; the effect re-runs on every status push.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlayStatus]);
+
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
-  const [settingsModalTab, setSettingsModalTab] = useState<'presets' | 'hardware' | 'hotkeys' | 'engine'>('presets');
-  const [isZipping, setIsZipping] = useState<boolean>(false);
+  const [settingsModalTab, setSettingsModalTab] = useState<'presets' | 'hotkeys' | 'engine'>('presets');
 
   // Save profiles to localStorage
   useEffect(() => {
@@ -115,6 +202,54 @@ export default function App() {
       console.warn('Failed to persist profiles:', e);
     }
   }, [profiles]);
+
+  // Persist the active profile id (it was previously only ever READ at
+  // startup, never written, so the restore could never work) and validate
+  // it against the loaded list: a stale id falls back to a real profile
+  // and adopts that profile's values.
+  useEffect(() => {
+    try {
+      localStorage.setItem('d3d11_active_profile', activeProfileId);
+    } catch {
+      /* ignore */
+    }
+  }, [activeProfileId]);
+
+  useEffect(() => {
+    if (profiles.length === 0) return;
+    if (!profiles.some((p) => p.id === activeProfileId)) {
+      const fallback = profiles.find((p) => p.id === 'hdr_enhancement') || profiles[0];
+      setActiveProfileId(fallback.id);
+      setParams({ ...DEFAULT_SHADER_PARAMS, ...fallback.params });
+    }
+    // Run when the profile list identity changes, not on every params edit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profiles]);
+
+  // Warn (once per failure) when a hotkey could not be registered — a
+  // duplicate combo or one owned by another app used to fail silently,
+  // leaving the binding dead with no explanation anywhere.
+  const hotkeyErrorSeen = useRef(false);
+  useEffect(() => {
+    if (overlayStatus.hotkeyError && !hotkeyErrorSeen.current) {
+      hotkeyErrorSeen.current = true;
+      showToast('A hotkey could not be registered — the combo may be duplicated in Settings or taken by another app.');
+    } else if (!overlayStatus.hotkeyError) {
+      hotkeyErrorSeen.current = false;
+    }
+  }, [overlayStatus.hotkeyError]);
+
+  // Read the engine's own enabled state back into the panel: if the user
+  // toggles or emergency-disables from the global hotkey while the panel
+  // is unfocused, the panel adopts the engine's state instead of later
+  // streaming its stale local value back and silently re-enabling.
+  useEffect(() => {
+    if (!overlayStatus.processAlive) return;
+    if (typeof overlayStatus.enabled === 'boolean' && overlayStatus.enabled !== enhancementEnabled) {
+      setEnhancementEnabled(overlayStatus.enabled);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlayStatus]);
 
   // Global Keyboard Shortcuts (Ctrl+Alt+E, H to hide UI, etc.)
   useEffect(() => {
@@ -129,49 +264,59 @@ export default function App() {
         return;
       }
 
-      // Escape key to restore UI if hidden
-      if (e.key === 'Escape' && isUiHidden) {
+      // Escape key to restore UI if hidden (plain Escape only, so a bound
+      // Ctrl+Alt+Esc emergency combo still reaches the matcher below)
+      if (e.key === 'Escape' && isUiHidden && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         setIsUiHidden(false);
         return;
       }
 
-      if (e.ctrlKey && e.altKey) {
-        if (e.key.toLowerCase() === 'e') {
-          e.preventDefault();
-          setEnhancementEnabled((prev) => !prev);
-        } else if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          cycleProfile(1);
-        } else if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          cycleProfile(-1);
-        } else if (e.key.toLowerCase() === 'r') {
-          e.preventDefault();
-          handleResetParams();
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          setEnhancementEnabled(false);
-        } else if (e.key.toLowerCase() === 'q') {
-          e.preventDefault();
-          setIsExitModalOpen(true);
-        }
+      // Panel-focused shortcuts follow the user's configured bindings
+      // (Display 1's set) — the same strings the engine registers globally.
+      const keys = getHotkeySet(hotkeySets, 0);
+      if (eventMatchesSpec(e, keys.toggleKey)) {
+        e.preventDefault();
+        setEnhancementEnabled((prev) => !prev);
+      } else if (eventMatchesSpec(e, keys.nextProfileKey)) {
+        e.preventDefault();
+        lastPanelCycleAt.current = Date.now();
+        cycleProfile(1);
+      } else if (eventMatchesSpec(e, keys.prevProfileKey)) {
+        e.preventDefault();
+        lastPanelCycleAt.current = Date.now();
+        cycleProfile(-1);
+      } else if (eventMatchesSpec(e, keys.resetKey)) {
+        e.preventDefault();
+        handleResetParams();
+      } else if (eventMatchesSpec(e, keys.emergencyKey)) {
+        e.preventDefault();
+        setEnhancementEnabled(false);
+      } else if (eventMatchesSpec(e, keys.quitKey)) {
+        e.preventDefault();
+        setIsExitModalOpen(true);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [profiles, activeProfileId, isUiHidden]);
+  }, [profiles, activeProfileId, isUiHidden, hotkeySets]);
 
   const handleConfirmExit = () => {
     postToWebview({ type: 'exit' });
-    showToast('Overlay session terminated. Monitor hardware calibrations restored.');
+    // In the Electron shell this is a real quit: the main process kills
+    // the engine heads and exits. (The WebView2 host gets the message
+    // above; in a plain browser tab both are no-ops.)
+    quitApp();
   };
 
-  const handleResetGammaOnly = () => {
+  // "Reset settings" from the exit dialog: restore the active profile's
+  // saved values. Opti-Shade never touches Windows gamma ramps — the old
+  // "Reset Gamma Only" button claimed a factory gamma restore that no
+  // code performed, so it is gone; this does exactly what it says.
+  const handleResetSettingsOnly = () => {
     postToWebview({ type: 'reset' });
     handleResetParams();
-    showToast('Display gamma ramps restored to Windows factory calibration.');
   };
 
   const cycleProfile = (direction: number) => {
@@ -335,17 +480,6 @@ export default function App() {
     e.target.value = '';
   };
 
-  const handleDownloadProjectZip = async () => {
-    setIsZipping(true);
-    try {
-      await downloadNativeProjectZip();
-    } catch (err) {
-      console.error('Failed to create ZIP:', err);
-    } finally {
-      setIsZipping(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[#07080c] text-zinc-100 flex flex-col selection:bg-[#00ff66]/30 selection:text-[#00ff66] relative overflow-x-hidden font-sans">
       <RemoteViewToggle />
@@ -377,6 +511,7 @@ export default function App() {
                   enhancementEnabled={enhancementEnabled}
                   profiles={profiles}
                   activeProfileId={activeProfileId}
+                  hotkeySets={hotkeySets}
                   onSelectProfile={handleSelectProfile}
                   onNotify={showToast}
                   onEnhancementEnabledChange={(v) => setEnhancementEnabled(v)}
@@ -387,6 +522,7 @@ export default function App() {
               <ViewportComparison
                 enhancementEnabled={enhancementEnabled}
                 overlayRunning={overlayRunning}
+                hotkeySets={hotkeySets}
                 activeProfileId={activeProfileId}
                 profiles={profiles}
                 onSelectProfile={(profileId) => {
@@ -402,22 +538,21 @@ export default function App() {
                 isUiHidden={isUiHidden}
                 onToggleHideUi={() => setIsUiHidden(!isUiHidden)}
                 onExit={() => setIsExitModalOpen(true)}
-              />
-
-              {/* GPU Parameter Tuning Controls (Collapsible Dropdown, hidden when UI is hidden) */}
-              {!isUiHidden && (
-                <ParameterControls
-                  params={params}
-                  onChange={setParams}
-                  onReset={handleResetParams}
-                  activeProfile={profiles.find((p) => p.id === activeProfileId)}
-                  onOpenSaveModal={() => setIsSaveModalOpen(true)}
-                  onUpdateActiveProfile={() => handleUpdateActiveProfile(activeProfileId)}
-                  onExportProfile={handleExportActiveProfile}
-                  onImportProfile={handleImportProfiles}
-                  defaultExpanded={false}
-                />
-              )}
+              >
+                {/* GPU Parameter Tuning Controls live in the middle of the
+                    status card, not dropped below it */}
+                {!isUiHidden && (
+                  <ParameterControls
+                    params={params}
+                    onChange={setParams}
+                    onReset={handleResetParams}
+                    activeProfile={profiles.find((p) => p.id === activeProfileId)}
+                    onUpdateActiveProfile={() => handleUpdateActiveProfile(activeProfileId)}
+                    onExportProfile={handleExportActiveProfile}
+                    defaultExpanded={false}
+                  />
+                )}
+              </ViewportComparison>
             </div>
           )}
 
@@ -425,6 +560,7 @@ export default function App() {
             <ProfilesPanel
               profiles={profiles}
               activeProfileId={activeProfileId}
+              hotkeySets={hotkeySets}
               onSelectProfile={handleSelectProfile}
               onCreateProfile={handleCreateProfile}
               onDeleteProfile={handleDeleteProfile}
@@ -433,12 +569,6 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'code' && (
-            <NativeCodeViewer
-              onDownloadProjectZip={handleDownloadProjectZip}
-              isZipping={isZipping}
-            />
-          )}
         </main>
       </div>
 
@@ -455,30 +585,22 @@ export default function App() {
 
       {/* Floating Status Toast */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#080d16] border border-[#00ff66]/40 text-[#00ff66] shadow-[0_10px_30px_rgba(0,0,0,0.8),0_0_15px_rgba(0,255,102,0.25)] text-xs font-semibold animate-in fade-in slide-in-from-bottom-3 duration-200">
+        <div className="fixed bottom-20 right-3 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#080d16] border border-[#00ff66]/40 text-[#00ff66] shadow-[0_10px_30px_rgba(0,0,0,0.8),0_0_15px_rgba(0,255,102,0.25)] text-xs font-semibold animate-in fade-in slide-in-from-bottom-3 duration-200">
           <CheckCircle2 className="w-4 h-4 text-[#00ff66] shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Hotkey Modal */}
-      <HotkeyModal
-        isOpen={isHotkeyModalOpen}
-        onClose={() => setIsHotkeyModalOpen(false)}
-        hotkeys={hotkeys}
-        onSaveHotkeys={setHotkeys}
-      />
-
-      {/* Hardware Settings & Batch File Launcher Modal */}
+      {/* Settings Modal */}
       <SettingsModal
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
-        hotkeys={hotkeys}
-        onSaveHotkeys={setHotkeys}
-        onDownloadProjectZip={handleDownloadProjectZip}
-        isZipping={isZipping}
+        hotkeySets={hotkeySets}
+        onSaveHotkeySets={setHotkeySets}
         processingMode={processingMode}
         onSelectProcessingMode={setProcessingMode}
+        profileOsdEnabled={profileOsdEnabled}
+        onToggleProfileOsd={setProfileOsdEnabled}
         initialTab={settingsModalTab}
         activeProfileId={activeProfileId}
         profiles={profiles}
@@ -492,12 +614,12 @@ export default function App() {
         onResetParams={handleResetParams}
       />
 
-      {/* Exit & Hardware Calibration Restore Modal */}
+      {/* Exit Modal */}
       <ExitModal
         isOpen={isExitModalOpen}
         onClose={() => setIsExitModalOpen(false)}
         onConfirmExit={handleConfirmExit}
-        onResetGammaOnly={handleResetGammaOnly}
+        onResetSettingsOnly={handleResetSettingsOnly}
       />
     </div>
   );

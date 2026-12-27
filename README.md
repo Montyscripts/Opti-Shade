@@ -51,7 +51,7 @@ Most "screen enhancer" tools are either display-driver gamma tricks or cloud-con
 | **Multi-Monitor Support** | Working | Per-monitor targeting via UI dropdown or `--monitor` launch flag. |
 | **Command/Status File Channel** | Working | Polled `command.ini` / `status.ini` bridge between the UI and the native engine. |
 | **Film Looks / Bloom / Depth Stops** | Removed | They only ever rendered in the old in-app preview, which no longer exists — cut Dec 22, 2026 rather than ship controls that don't change the real screen. |
-| **Legacy C# Fallback** | Limited | `engine/WindowsOverlay.cs` — no GPU sharpening, last-resort only. |
+| **Legacy C# Fallback** | Retired | Removed Dec 27, 2026 — it was a second, weaker gamma-ramp product under the same name. The C++ engine is the only overlay. |
 | **Installer / Packaged Build** | Available | One-click Windows installer on the [Releases](https://github.com/Montyscripts/Opti-Shade/releases) page — no tools or commands needed. |
 
 ---
@@ -131,7 +131,7 @@ One-click presets in the app. A preset is nothing magic — it's just a saved co
 | 8 | Night / Eye Care | Warm, dim and soft for late nights. |
 | 9 | Custom Profile | Your own saved parameters (`custom_profile.json`). |
 
-The standalone native launcher (`overlay.bat`) keeps its own built-in list — HDR Dynamic Expand, Cinema 4K, Default Balanced, Tactical Game, Anime & Cel-Shaded, Night Reading & Eye Care, High Clarity & Micro-Texture, Natural Faithful — and shared looks carry the same values there.
+The standalone native launcher (`overlay.bat`) and the engine use this same built-in list — same names, same order, same values — so a profile means the same thing everywhere in the product.
 
 ---
 
@@ -170,7 +170,7 @@ Six sections. Every slider drives a real shader control in the native engine —
 ```cmd
 DesktopVisualEnhanceOverlay.exe --monitor 0    :: DXGI output 0 (not always primary)
 DesktopVisualEnhanceOverlay.exe --monitor 1    :: Secondary monitor
-DesktopVisualEnhanceOverlay.exe --profile 2    :: Start with the Tactical Game profile
+DesktopVisualEnhanceOverlay.exe --profile 2    :: Start with the Cinematic profile (index 2)
 ```
 
 When launched through `overlay.bat`, connected displays are enumerated automatically and passed to the engine for you.
@@ -226,13 +226,9 @@ OptiShade/
 │   ├── shaders/                 # Common.hlsli, ColorGradingPS, AdaptiveSharpenPS, ClarityPS
 │   ├── CMakeLists.txt
 │   └── build.bat
-├── engine/
-│   └── WindowsOverlay.cs        # Legacy C# fallback (no GPU sharpening)
 ├── main.cjs / preload.cjs      # Electron main process & context-isolated preload bridge
 ├── Rebuild_And_Start_OptiShade.bat  # One-click setup + build + launch (use this)
-├── run_localhost.bat           # Starts the Vite dev server (used internally by the launcher)
-├── overlay.bat                 # Native engine launcher / build menu
-└── custom_profile.json         # Saved custom visual profile (not committed to git)
+└── overlay.bat                 # Native engine launcher / build menu
 ```
 
 ---
@@ -243,7 +239,7 @@ OptiShade/
 - **UAC prompts** temporarily suspend duplication; the engine re-arms itself automatically once the secure desktop closes.
 - **No preview-only looks:** the film-look presets, specular bloom, and the depth-stop overlay only ever rendered in the old in-app preview. When the preview was removed (Dec 22, 2026), they were removed with it — every control left in the app changes the real screen through the native engine.
 - There is no in-app preview. The app is the control panel; the native overlay over your real screen is the product.
-- The **legacy C# fallback** is provided only for machines without a C++ toolchain — it cannot apply real GPU sharpening.
+- The **legacy C# fallback** was retired Dec 27, 2026: it rewrote Windows gamma ramps (which Opti-Shade deliberately never does) and shipped a different, weaker enhancement under the same name.
 - Only tested on the author's own Windows setup so far — expect rough edges on other hardware/driver combinations.
 
 ---
@@ -264,7 +260,7 @@ OptiShade/
 - [ ] Broader hardware and driver compatibility testing
 - [x] Automated settings-trace check (`npm run check:settings`) proving every UI control reaches a shader uniform
 - [ ] Automated tests for the capture pipeline
-- [ ] Retire the legacy C# fallback once the native path is fully hardened
+- [x] Retire the legacy C# fallback (done Dec 27, 2026)
 
 ---
 

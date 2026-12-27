@@ -44,8 +44,15 @@ if exist "%VSWHERE%" (
         if "%%V"=="18" set "VSGEN=Visual Studio 18 2026"
         if "%%V"=="2022" set "VSGEN=Visual Studio 17 2022"
         if "%%V"=="2019" set "VSGEN=Visual Studio 16 2019"
-        if "%%V"=="2017" set "VSGEN=Visual Studio 15 2017"
+        if "%%V"=="2017" set "VSGEN=TOO_OLD"
     )
+)
+if "!VSGEN!"=="TOO_OLD" (
+    echo [ERROR] Visual Studio 2017 is too old for this engine - it needs C++20.
+    echo         Install Visual Studio 2022 ^(free Community edition^) with the
+    echo         "Desktop development with C++" workload, then run this file again.
+    if "%PAUSE_AT_END%"=="1" pause
+    exit /b 1
 )
 if not defined VSGEN (
     echo [WARN] Could not detect an installed Visual Studio version; assuming Visual Studio 17 2022.

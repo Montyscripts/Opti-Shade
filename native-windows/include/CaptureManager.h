@@ -31,8 +31,9 @@ namespace DesktopOverlay {
         // Target management — adapterIndex/outputIndex are the DXGI indices of
         // the output on its owning GPU (see MonitorDesc in App.h).
         bool SetTargetMonitor(uint32_t adapterIndex, uint32_t outputIndex);
-        bool SetTargetWindow(HWND hwnd);
-        void SetCaptureBackend(CaptureBackend backend);
+        // (SetTargetWindow / SetCaptureBackend used to live here: written
+        // but never consulted by the capture path — window capture is
+        // WgcWindowCapture's job. Removed in the Dec 27, 2026 audit.)
 
         // Size of the GPU capture texture (matches the acquired DXGI frame).
         uint32_t GetWidth() const { return m_Width; }
@@ -75,13 +76,11 @@ namespace DesktopOverlay {
         DXGI_MODE_ROTATION m_Rotation = DXGI_MODE_ROTATION_IDENTITY;
         uint32_t m_AdapterIndex = 0;
         uint32_t m_OutputIndex = 0;
-        HWND     m_TargetWindow = nullptr;
         DXGI_FORMAT m_Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         bool     m_IsHdr = false;
         bool     m_FrameAcquired = false;
         bool     m_HasDeliveredFrame = false;   // first real desktop image delivered
         unsigned long long m_NextRetryTick = 0; // re-arm duplication after failure
-        CaptureBackend m_Backend = CaptureBackend::DesktopDuplication;
     };
 
 } // namespace DesktopOverlay

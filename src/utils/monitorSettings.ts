@@ -1,9 +1,10 @@
-// Persisted overlay routing choices (target monitor + click-through), shared
-// by SettingsModal and HotkeyModal so both modals read and save the same
-// values instead of each keeping a private copy that a save discards.
+// Remembers which display's hotkey set the Settings form last edited, so
+// reopening Settings returns to the same set. This is a form preference
+// only — it does not route the overlay anywhere. (The old click-through
+// value that lived here was removed: the overlay window is click-through
+// by design, and the toggle that wrote it controlled nothing.)
 
 const MONITOR_KEY = 'optishade_selected_monitor';
-const CLICK_THROUGH_KEY = 'optishade_click_through';
 
 export function loadSelectedMonitor(): number {
   try {
@@ -14,18 +15,9 @@ export function loadSelectedMonitor(): number {
   }
 }
 
-export function loadClickThrough(): boolean {
-  try {
-    return localStorage.getItem(CLICK_THROUGH_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-export function saveMonitorSettings(selectedMonitor: number, clickThrough: boolean): void {
+export function saveSelectedMonitor(selectedMonitor: number): void {
   try {
     localStorage.setItem(MONITOR_KEY, String(selectedMonitor));
-    localStorage.setItem(CLICK_THROUGH_KEY, clickThrough ? '1' : '0');
   } catch {
     /* ignore */
   }

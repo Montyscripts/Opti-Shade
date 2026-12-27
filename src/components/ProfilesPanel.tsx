@@ -6,14 +6,15 @@ import {
   Check,
   Download,
   Upload,
-  Eye,
-  Layers
+  Eye
 } from 'lucide-react';
-import { EnhancementProfile } from '../types';
+import { EnhancementProfile, HotkeySets } from '../types';
+import { getHotkeySet, specToLabel } from '../utils/hotkeys';
 
 interface ProfilesPanelProps {
   profiles: EnhancementProfile[];
   activeProfileId: string;
+  hotkeySets?: HotkeySets;
   onSelectProfile: (profile: EnhancementProfile) => void;
   onCreateProfile: (name: string, description: string, category: EnhancementProfile['category']) => void;
   onDeleteProfile: (id: string) => void;
@@ -24,6 +25,7 @@ interface ProfilesPanelProps {
 export const ProfilesPanel: React.FC<ProfilesPanelProps> = ({
   profiles,
   activeProfileId,
+  hotkeySets,
   onSelectProfile,
   onCreateProfile,
   onDeleteProfile,
@@ -60,7 +62,7 @@ export const ProfilesPanel: React.FC<ProfilesPanelProps> = ({
               </span>
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Instant GPU profile cycling with hotkeys (<kbd className="text-[11px] font-mono text-[#00ff66] bg-[#00ff66]/10 px-1.5 py-0.5 rounded border border-[#00ff66]/30">Ctrl+Alt+&rarr; / &larr;</kbd>)
+              Instant GPU profile cycling with hotkeys (<kbd className="text-[11px] font-mono text-[#00ff66] bg-[#00ff66]/10 px-1.5 py-0.5 rounded border border-[#00ff66]/30">{hotkeySets ? `${specToLabel(getHotkeySet(hotkeySets, 0).nextProfileKey)} / ${specToLabel(getHotkeySet(hotkeySets, 0).prevProfileKey)}` : 'Ctrl+Alt+→ / ←'}</kbd>)
             </p>
           </div>
         </div>

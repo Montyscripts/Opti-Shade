@@ -3,33 +3,31 @@ import {
   X,
   Keyboard,
   Monitor,
-  ShieldCheck,
-  MousePointer,
-  Terminal,
   Download,
   Sliders,
   Cpu,
   CheckCircle2,
-  ChevronRight,
   Zap,
   BookmarkPlus,
   Upload,
   RotateCcw,
   Sparkles
 } from 'lucide-react';
-import { HotkeyConfig, ProcessingMode, EnhancementProfile } from '../types';
-import { loadClickThrough, loadSelectedMonitor, saveMonitorSettings } from '../utils/monitorSettings';
+import { HotkeyConfig, HotkeySets, ProcessingMode, EnhancementProfile } from '../types';
+import { loadSelectedMonitor, saveSelectedMonitor } from '../utils/monitorSettings';
+import { getHotkeySet, HOTKEY_FIELDS } from '../utils/hotkeys';
+import { HotkeyCapture } from './HotkeyCapture';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  hotkeys: HotkeyConfig;
-  onSaveHotkeys: (config: HotkeyConfig) => void;
-  onDownloadProjectZip: () => void;
-  isZipping: boolean;
+  hotkeySets: HotkeySets;
+  onSaveHotkeySets: (sets: HotkeySets) => void;
   processingMode: ProcessingMode;
   onSelectProcessingMode: (mode: ProcessingMode) => void;
-  initialTab?: 'presets' | 'hardware' | 'hotkeys' | 'engine';
+  profileOsdEnabled?: boolean;
+  onToggleProfileOsd?: (enabled: boolean) => void;
+  initialTab?: 'presets' | 'hotkeys' | 'engine';
   activeProfileId?: string;
   profiles?: EnhancementProfile[];
   onSelectProfile?: (profileId: string) => void;
@@ -42,12 +40,12 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
-  hotkeys,
-  onSaveHotkeys,
-  onDownloadProjectZip,
-  isZipping,
+  hotkeySets,
+  onSaveHotkeySets,
   processingMode,
   onSelectProcessingMode,
+  profileOsdEnabled = true,
+  onToggleProfileOsd,
   initialTab = 'presets',
   activeProfileId,
   profiles = [],
@@ -57,33 +55,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onImportProfile,
   onResetParams
 }) => {
-  const [activeTab, setActiveTab] = useState<'presets' | 'hardware' | 'hotkeys' | 'engine'>(initialTab);
-  const [config, setConfig] = useState<HotkeyConfig>(hotkeys);
+  const [activeTab, setActiveTab] = useState<'presets' | 'hotkeys' | 'engine'>(initialTab);
+  const [sets, setSets] = useState<HotkeySets>(hotkeySets);
   const [selectedMonitor, setSelectedMonitor] = useState<number>(loadSelectedMonitor);
-  const [clickThrough, setClickThrough] = useState<boolean>(loadClickThrough);
-  const [showArchNotes, setShowArchNotes] = useState<boolean>(false);
 
-  // Sync local state when the modal opens: the hotkeys may have been changed
-  // by the HotkeyModal since this modal last rendered, and the saved monitor /
-  // click-through choices may have changed too. Without this the form edits
-  // a stale snapshot and overwrites the other modal's save.
+  // Sync local state when the modal opens so the form never edits a stale
+  // snapshot of the hotkey sets or the remembered monitor choice.
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
-      setConfig(hotkeys);
+      setSets(hotkeySets);
       setSelectedMonitor(loadSelectedMonitor());
-      setClickThrough(loadClickThrough());
     }
-  }, [isOpen, initialTab, hotkeys]);
+  }, [isOpen, initialTab, hotkeySets]);
 
   if (!isOpen) return null;
 
-  const activeProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0];
+  const config: HotkeyConfig = getHotkeySet(sets, selectedMonitor);
+  const setField = (field: keyof HotkeyConfig, spec: string) => {
+    setSets((prev) => ({
+      ...prev,
+      [selectedMonitor]: { ...getHotkeySet(prev, selectedMonitor), [field]: spec }
+    }));
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveHotkeys(config);
-    saveMonitorSettings(selectedMonitor, clickThrough);
+    onSaveHotkeySets(sets);
+    saveSelectedMonitor(selectedMonitor);
     onClose();
   };
 
@@ -101,7 +100,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 OptiShade Settings
               </h3>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Manage presets, shortcuts, launcher, and engine options
+                Manage presets, shortcuts, and engine options
               </p>
             </div>
           </div>
@@ -125,17 +124,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Zap className="w-4 h-4" />
             Presets
-          </button>
-          <button
-            onClick={() => setActiveTab('hardware')}
-            className={`flex items-center gap-2 px-4 py-2.5 border-b-2 text-xs font-semibold transition-all shrink-0 ${
-              activeTab === 'hardware'
-                ? 'border-[#00ff66] text-[#00ff66]'
-                : 'border-transparent text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Terminal className="w-4 h-4" />
-            Launcher
           </button>
           <button
             onClick={() => setActiveTab('hotkeys')}
@@ -282,103 +270,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {/* TAB 1: 1-Click Batch Launcher */}
-          {activeTab === 'hardware' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-gradient-to-r from-[#00ff66]/10 to-transparent border border-[#00ff66]/20 flex items-center justify-between gap-4">
-                <div>
-                  <h4 className="text-sm font-bold text-white">
-                    Desktop Overlay Launcher
-                  </h4>
-                  <p className="text-xs text-zinc-300 mt-0.5">
-                    Run <code className="text-[#00ff66] font-mono font-semibold bg-[#00ff66]/15 px-1.5 py-0.5 rounded border border-[#00ff66]/30">overlay.bat</code> on your PC
-                  </p>
-                </div>
-                <button
-                  onClick={onDownloadProjectZip}
-                  disabled={isZipping}
-                  className="flex items-center gap-2 px-4 py-2 bg-[#00ff66] hover:bg-[#33ff85] text-black font-extrabold text-xs rounded-xl shadow-[0_0_15px_rgba(0,255,102,0.4)] transition-all shrink-0 active:scale-95 disabled:opacity-50"
-                >
-                  <Download className="w-4 h-4 stroke-[2.5]" />
-                  {isZipping ? 'Bundling...' : 'Download ZIP'}
-                </button>
-              </div>
-
-              {/* 3 Step Matrix Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {/* Step 1 */}
-                <div className="bg-[#0e121e]/80 border border-white/[0.08] rounded-xl p-3.5 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-[#00ff66] font-bold text-xs mb-1">
-                      <span className="flex items-center justify-center w-4 h-4 rounded-full bg-[#00ff66]/20 text-[#00ff66] text-[10px]">1</span>
-                      Extract
-                    </div>
-                    <p className="text-xs font-semibold text-zinc-200">
-                      Unzip files
-                    </p>
-                    <p className="text-[11px] text-zinc-400 mt-1">
-                      Extract to any folder on your Windows computer.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Step 2 */}
-                <div className="bg-[#0e121e]/80 border border-[#00ff66]/35 rounded-xl p-3.5 flex flex-col justify-between shadow-[0_0_15px_rgba(0,255,102,0.08)]">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-[#00ff66] font-bold text-xs mb-1">
-                      <span className="flex items-center justify-center w-4 h-4 rounded-full bg-[#00ff66]/20 text-[#00ff66] text-[10px]">2</span>
-                      Launch
-                    </div>
-                    <p className="text-xs font-semibold text-white">
-                      Double-click overlay.bat
-                    </p>
-                    <p className="text-[11px] text-zinc-300 mt-1">
-                      Starts the hardware-accelerated overlay instantly.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Step 3 */}
-                <div className="bg-[#0e121e]/80 border border-white/[0.08] rounded-xl p-3.5 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-[#00ff66] font-bold text-xs mb-1">
-                      <span className="flex items-center justify-center w-4 h-4 rounded-full bg-[#00ff66]/20 text-[#00ff66] text-[10px]">3</span>
-                      Control
-                    </div>
-                    <p className="text-xs font-semibold text-zinc-200">
-                      Toggle anytime
-                    </p>
-                    <p className="text-[11px] text-zinc-400 mt-1">
-                      Press <kbd className="text-zinc-200 font-bold bg-white/[0.08] px-1 rounded">Ctrl+Alt+E</kbd> or press Q in console to exit.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Architecture Details Accordion */}
-              <div className="border border-white/[0.08] rounded-xl bg-[#080b12] p-3 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setShowArchNotes(!showArchNotes)}
-                  className="w-full flex items-center justify-between text-left text-zinc-300 hover:text-white font-medium"
-                >
-                  <span className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-[#00ff66]" />
-                    Technical Notes
-                  </span>
-                  <ChevronRight className={`w-4 h-4 text-zinc-500 transition-transform ${showArchNotes ? 'rotate-90' : ''}`} />
-                </button>
-
-                {showArchNotes && (
-                  <div className="mt-2.5 pt-2.5 border-t border-white/[0.06] text-[11px] text-zinc-400 space-y-1.5">
-                    <p>• Uses built-in Windows DirectX 11 for real-time sharpening and contrast.</p>
-                    <p>• Cleanly terminates on close with zero background leftovers.</p>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* TAB 2: Hotkeys & Display Routing */}
           {activeTab === 'hotkeys' && (
             <form onSubmit={handleSave} className="space-y-4 text-xs">
@@ -387,61 +278,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Keyboard Shortcuts
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-zinc-400 block mb-1 font-medium">Toggle On/Off</label>
-                    <input
-                      type="text"
-                      value={config.toggleKey}
-                      onChange={(e) => setConfig({ ...config, toggleKey: e.target.value })}
-                      className="w-full bg-[#07080d] border border-white/[0.08] rounded-xl px-3 py-2 font-mono text-[#00ff66] font-semibold outline-none focus:border-[#00ff66]"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-zinc-400 block mb-1 font-medium">Emergency Disable</label>
-                    <input
-                      type="text"
-                      value={config.emergencyKey}
-                      onChange={(e) => setConfig({ ...config, emergencyKey: e.target.value })}
-                      className="w-full bg-[#07080d] border border-white/[0.08] rounded-xl px-3 py-2 font-mono text-red-400 font-semibold outline-none focus:border-red-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-zinc-400 block mb-1 font-medium">Next Preset</label>
-                    <input
-                      type="text"
-                      value={config.nextProfileKey}
-                      onChange={(e) => setConfig({ ...config, nextProfileKey: e.target.value })}
-                      className="w-full bg-[#07080d] border border-white/[0.08] rounded-xl px-3 py-2 font-mono text-zinc-200 outline-none focus:border-[#00ff66]"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-zinc-400 block mb-1 font-medium">Previous Preset</label>
-                    <input
-                      type="text"
-                      value={config.prevProfileKey}
-                      onChange={(e) => setConfig({ ...config, prevProfileKey: e.target.value })}
-                      className="w-full bg-[#07080d] border border-white/[0.08] rounded-xl px-3 py-2 font-mono text-zinc-200 outline-none focus:border-[#00ff66]"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-zinc-400 block mb-1 font-medium">Switch Monitor</label>
-                    <input
-                      type="text"
-                      value={config.cycleMonitorKey || 'Ctrl+Alt+M'}
-                      onChange={(e) => setConfig({ ...config, cycleMonitorKey: e.target.value })}
-                      className="w-full bg-[#07080d] border border-white/[0.08] rounded-xl px-3 py-2 font-mono text-[#00ff66] font-semibold outline-none focus:border-[#00ff66]"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-zinc-400 block mb-1 font-medium">Exit &amp; Close</label>
-                    <input
-                      type="text"
-                      value={config.quitKey || 'Ctrl+Alt+Q'}
-                      onChange={(e) => setConfig({ ...config, quitKey: e.target.value })}
-                      className="w-full bg-[#07080d] border border-white/[0.08] rounded-xl px-3 py-2 font-mono text-red-400 font-semibold outline-none focus:border-red-400"
-                    />
-                  </div>
+                  {HOTKEY_FIELDS.map(({ field, label }) => (
+                    <div key={field}>
+                      <label className="text-zinc-400 block mb-1 font-medium">{label}</label>
+                      <HotkeyCapture
+                        value={config[field] || ''}
+                        onChange={(spec) => setField(field, spec)}
+                        valueClassName={
+                          field === 'emergencyKey' || field === 'quitKey'
+                            ? 'text-red-400'
+                            : field === 'toggleKey' || field === 'cycleMonitorKey'
+                              ? 'text-[#00ff66]'
+                              : 'text-zinc-200'
+                        }
+                      />
+                    </div>
+                  ))}
                 </div>
+                <p className="text-[11px] text-zinc-500 mt-2">
+                  Click a field, then press the keys — no typing. These bindings belong to the display
+                  selected below; each screen can have its own set. Press Backspace in a field to disable
+                  that shortcut.
+                </p>
               </div>
 
               {/* Target Monitor */}
@@ -473,25 +331,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Input pass through */}
-              <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between">
-                <div>
-                  <span className="font-medium text-zinc-200 flex items-center gap-2">
-                    <MousePointer className="w-3.5 h-3.5 text-[#00ff66]" />
-                    Click-Through Mode
-                  </span>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">Allow mouse clicks to pass through to apps underneath</p>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={clickThrough}
-                    onChange={(e) => setClickThrough(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#00ff66] peer-checked:shadow-[0_0_10px_rgba(0,255,102,0.6)]"></div>
-                </label>
-              </div>
+              <p className="text-[11px] text-zinc-500 pt-3 border-t border-white/[0.06]">
+                The overlay itself is always click-through by design — it never takes your mouse clicks.
+              </p>
 
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-white/[0.06]">
                 <button
@@ -515,6 +357,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {activeTab === 'engine' && (
             <div className="space-y-3 text-xs">
               <span className="font-semibold text-zinc-300 text-xs block">
+                Profile Switch Pop-Up
+              </span>
+              <button
+                type="button"
+                onClick={() => onToggleProfileOsd?.(!profileOsdEnabled)}
+                className={`w-full p-3.5 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${
+                  profileOsdEnabled
+                    ? 'bg-[#00ff66]/10 border-[#00ff66]/40'
+                    : 'bg-[#0e121e]/80 border-white/[0.06] hover:border-white/[0.12]'
+                }`}
+              >
+                <span>
+                  <span className={`font-bold text-sm block ${profileOsdEnabled ? 'text-white' : 'text-zinc-300'}`}>
+                    Show profile name on switch
+                  </span>
+                  <span className="text-[11px] text-zinc-400 leading-relaxed block mt-1">
+                    Flashes the new profile's name at the top of your screen for a second
+                    whenever you switch profiles — by clicking one or with the profile hotkeys.
+                  </span>
+                </span>
+                {profileOsdEnabled && <CheckCircle2 className="w-4 h-4 text-[#00ff66] shrink-0" />}
+              </button>
+              <span className="font-semibold text-zinc-300 text-xs block pt-2">
                 Performance Mode
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -532,7 +397,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {
                     id: 'quality' as ProcessingMode,
                     name: 'Highest Quality',
-                    desc: 'Maximum sharpness, specular bloom, and clarity.'
+                    desc: 'Maximum sharpness and clarity.'
                   }
                 ].map((mode) => (
                   <button
@@ -554,16 +419,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 ))}
               </div>
+              {processingMode === 'low_latency' && (
+                <p className="text-[11px] text-amber-300/90 leading-relaxed">
+                  Heads-up: in Fastest mode the engine skips the Clarity pass to cut delay, so the
+                  Clarity, Texture, Local Tone and Skin sliders have no effect until you switch
+                  back to Balanced or Highest Quality.
+                </p>
+              )}
             </div>
           )}
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3.5 border-t border-white/[0.08] bg-[#080a12]/90 flex items-center justify-between text-xs text-zinc-400">
-          <span className="flex items-center gap-1.5 text-zinc-400 text-xs">
-            <Terminal className="w-3.5 h-3.5 text-[#00ff66]" />
-            Batch scripts included in ZIP
-          </span>
+        <div className="px-6 py-3.5 border-t border-white/[0.08] bg-[#080a12]/90 flex items-center justify-end text-xs text-zinc-400">
           <button
             onClick={onClose}
             className="px-4 py-1.5 bg-white/[0.06] hover:bg-white/[0.1] text-white rounded-xl text-xs font-semibold transition-colors"

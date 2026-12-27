@@ -19,32 +19,36 @@ call npm install
 if errorlevel 1 goto fail
 
 echo.
-echo [2/5] Building the app page...
+echo [2/5] Checking the code, then building the app page...
+call npm run typecheck
+if errorlevel 1 goto fail
+call npm run check:settings
+if errorlevel 1 goto fail
 call npm run build
 if errorlevel 1 goto fail
 
 echo.
-echo [3/5] Getting the engine ready...
-if exist "engine\DesktopVisualEnhanceOverlay.exe" goto engineok
-if exist "native-windows\build\Release\DesktopVisualEnhanceOverlay.exe" goto stagebuild
-if exist "native-windows\DesktopVisualEnhanceOverlay.exe" goto stagenative
-echo   Engine not built yet - building it now. This takes a few minutes...
+echo [3/5] Building the engine (always - never staged stale)...
 pushd native-windows
 call build.bat
 popd
+if errorlevel 1 goto fail
 if exist "native-windows\build\Release\DesktopVisualEnhanceOverlay.exe" goto stagebuild
+if exist "native-windows\DesktopVisualEnhanceOverlay.exe" goto stagenative
 goto noengine
 
 :stagebuild
 if not exist engine mkdir engine
 copy /y "native-windows\build\Release\DesktopVisualEnhanceOverlay.exe" engine\ >nul
 if exist "native-windows\build\Release\shaders" xcopy /y /e /i "native-windows\build\Release\shaders" engine\shaders >nul
+if exist "native-windows\config" xcopy /y /e /i "native-windows\config" engine\config >nul
 goto engineok
 
 :stagenative
 if not exist engine mkdir engine
 copy /y "native-windows\DesktopVisualEnhanceOverlay.exe" engine\ >nul
 if exist "native-windows\shaders" xcopy /y /e /i "native-windows\shaders" engine\shaders >nul
+if exist "native-windows\config" xcopy /y /e /i "native-windows\config" engine\config >nul
 goto engineok
 
 :engineok
@@ -88,3 +92,4 @@ echo window and send it to Monty.
 echo.
 pause
 exit /b 1
+

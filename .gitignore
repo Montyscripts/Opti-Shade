@@ -2,7 +2,9 @@
 node_modules/
 
 # Build output
-build/
+# NOTE: build/ itself is NOT ignored — it holds build/installer.nsh, which
+# electron-builder requires (package.json nsis.include). Ignoring the whole
+# folder made clean clones fail at the packaging step.
 dist/
 native-windows/build/
 

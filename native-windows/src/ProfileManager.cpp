@@ -295,6 +295,8 @@ namespace DesktopOverlay {
     }
 
     const Profile& ProfileManager::GetActiveProfile() const {
+        static const Profile kEmpty;
+        if (m_Profiles.empty()) return kEmpty;
         if (m_ActiveIndex < m_Profiles.size()) {
             return m_Profiles[m_ActiveIndex];
         }
@@ -308,10 +310,12 @@ namespace DesktopOverlay {
     }
 
     void ProfileManager::NextProfile() {
+        if (m_Profiles.empty()) return;
         m_ActiveIndex = (m_ActiveIndex + 1) % m_Profiles.size();
     }
 
     void ProfileManager::PrevProfile() {
+        if (m_Profiles.empty()) return;
         m_ActiveIndex = (m_ActiveIndex == 0) ? (m_Profiles.size() - 1) : (m_ActiveIndex - 1);
     }
 
@@ -324,37 +328,58 @@ namespace DesktopOverlay {
     }
 
     void ProfileManager::PopulateBuiltinProfiles() {
-        // Canonical order, shared by the launcher (overlay.bat keys 1-9),
-        // the legacy C# fallback (ApplyProfile), default_profiles.json and
-        // the web studio (src/data/defaultProfiles.ts). Index 0 is the
-        // default profile: HDR Dynamic Expand, same as the C# fallback's
-        // "(Default)". Do NOT reorder without updating all four.
-        // 1. HDR Dynamic Expand (default)
+        // THE canonical list — identical names, order and values to the
+        // control panel's built-ins (src/data/defaultProfiles.ts), in
+        // native scale (the same values the panel streams through
+        // paramsToNativeState). Before the Dec 27, 2026 audit this list
+        // carried a different set of names ("HDR Dynamic Expand",
+        // "Cinema 4K", ...) than the panel showed, so whenever the
+        // engine ran on its own list the panel could not name what was
+        // on screen. One product, one list. Index 0 (Faithful) is the
+        // engine's reset target. default_profiles.json mirrors this.
+        // Base for every profile below (panel DEFAULT_SHADER_PARAMS,
+        // bridge-converted): sharpenThreshold 0.12, clarityThreshold
+        // 0.20, sharpenStrength 0.35, clarityStrength 0.25,
+        // sharpenEdgeSensitivity 0.70, deband on, everything else 0/off
+        // unless a profile sets it.
+
+        // 1. Faithful
         {
             Profile p;
-            p.name = "HDR Dynamic Expand";
-            p.description = "Wide-range highlight expansion and micro-contrast";
+            p.name = "Faithful";
+            p.description = "As close to the original picture as it gets - just a whisper of sharpening to undo monitor softness.";
             p.isBuiltIn = true;
-            p.settings.exposure = 0.25f;
-            p.settings.contrast = 16.0f;
-            p.settings.highlights = 20.0f;
-            p.settings.whites = 14.0f;
-            p.settings.shadows = 12.0f;
-            p.settings.hdrTone = 0.50f;
-            p.settings.localTone = 0.30f;
-            p.settings.midtonePunch = 0.20f;
             p.settings.sharpenEnabled = true;
-            p.settings.sharpenStrength = 0.38f;
-            p.settings.clarityEnabled = true;
-            p.settings.clarityStrength = 0.30f;
+            p.settings.sharpenStrength = 0.20f;
+            p.settings.sharpenRadius = 0.9f;
+            p.settings.sharpenThreshold = 0.14f;
+            p.settings.clarityThreshold = 0.20f;
             m_Profiles.push_back(p);
         }
 
-        // 2. Cinema 4K
+        // 2. Natural
         {
             Profile p;
-            p.name = "Cinema 4K";
-            p.description = "Filmic contrast, warm temperature, and subtle vignette";
+            p.name = "Natural";
+            p.description = "A gentle, believable lift: light local tone, soft structure, faces keep their shape.";
+            p.isBuiltIn = true;
+            p.settings.vibrance = 6.0f;
+            p.settings.localTone = 0.20f;
+            p.settings.clarityEnabled = true;
+            p.settings.clarityStrength = 0.20f;
+            p.settings.clarityThreshold = 0.20f;
+            p.settings.skinStructure = 0.15f;
+            p.settings.sharpenEnabled = true;
+            p.settings.sharpenStrength = 0.30f;
+            p.settings.sharpenThreshold = 0.12f;
+            m_Profiles.push_back(p);
+        }
+
+        // 3. Cinematic
+        {
+            Profile p;
+            p.name = "Cinematic";
+            p.description = "Filmic HDR tone, warm light, soft vignette - the movie look.";
             p.isBuiltIn = true;
             p.settings.exposure = 0.15f;
             p.settings.contrast = 18.0f;
@@ -364,70 +389,112 @@ namespace DesktopOverlay {
             p.settings.hdrTone = 0.35f;
             p.settings.localTone = 0.25f;
             p.settings.midtonePunch = 0.15f;
+            p.settings.clarityEnabled = true;
+            p.settings.clarityStrength = 0.25f;
+            p.settings.clarityThreshold = 0.20f;
             p.settings.sharpenEnabled = true;
             p.settings.sharpenStrength = 0.28f;
+            p.settings.sharpenThreshold = 0.12f;
             p.settings.vignetteEnabled = true;
             p.settings.vignetteIntensity = 20.0f;
             m_Profiles.push_back(p);
         }
 
-        // 3. Default Balanced (called "Violence Clarity" in the legacy C#
-        // fallback; renamed here and in the launcher for clarity)
+        // 4. Extreme
         {
             Profile p;
-            p.name = "Default Balanced";
-            p.description = "Subtle clarity and edge refinement without color distortion";
+            p.name = "Extreme";
+            p.description = "Everything turned up: heavy local tone, structure and texture. The overdrive look - handle with care.";
             p.isBuiltIn = true;
-            p.settings.contrast = 6.0f;
-            p.settings.vibrance = 10.0f;
-            p.settings.localTone = 0.15f;
+            p.settings.contrast = 18.0f;
+            p.settings.vibrance = 25.0f;
+            p.settings.hdrTone = 0.55f;
+            p.settings.localTone = 0.60f;
+            p.settings.midtonePunch = 0.30f;
+            p.settings.dehaze = 0.15f;
+            p.settings.clarityEnabled = true;
+            p.settings.clarityStrength = 0.55f;
+            p.settings.clarityRadius = 4.0f;
+            p.settings.clarityThreshold = 0.20f;
+            p.settings.textureStrength = 0.35f;
+            p.settings.skinStructure = 0.40f;
             p.settings.sharpenEnabled = true;
-            p.settings.sharpenStrength = 0.32f;
-            p.settings.sharpenThreshold = 0.012f;
-            p.settings.debandEnabled = true;
+            p.settings.sharpenStrength = 0.60f;
+            p.settings.sharpenThreshold = 0.12f;
             m_Profiles.push_back(p);
         }
 
-        // 4. Tactical Game
+        // 5. Video
         {
             Profile p;
-            p.name = "Tactical Game";
-            p.description = "Shadow lift and high-performance edge-adaptive CAS sharpening";
+            p.name = "Video";
+            p.description = "Made for watching people on screen: faces get structure and a touch of smoothing, light gets an HDR-style roll-off.";
+            p.isBuiltIn = true;
+            p.settings.saturation = 8.0f;
+            p.settings.vibrance = 10.0f;
+            p.settings.localTone = 0.30f;
+            p.settings.hdrTone = 0.30f;
+            p.settings.clarityEnabled = true;
+            p.settings.clarityStrength = 0.30f;
+            p.settings.clarityThreshold = 0.20f;
+            p.settings.skinStructure = 0.30f;
+            p.settings.skinSmoothness = 0.20f;
+            p.settings.skinWarmth = 0.08f;
+            p.settings.sharpenEnabled = true;
+            p.settings.sharpenStrength = 0.35f;
+            p.settings.sharpenThreshold = 0.12f;
+            m_Profiles.push_back(p);
+        }
+
+        // 6. Gaming
+        {
+            Profile p;
+            p.name = "Gaming";
+            p.description = "Shadow lift so enemies stop hiding in the dark, strong clarity and fast adaptive sharpening.";
             p.isBuiltIn = true;
             p.settings.contrast = 14.0f;
             p.settings.vibrance = 20.0f;
             p.settings.shadows = 18.0f;
             p.settings.localTone = 0.35f;
             p.settings.textureStrength = 0.15f;
-            p.settings.sharpenEnabled = true;
-            p.settings.sharpenStrength = 0.52f;
-            p.settings.sharpenEdgeSensitivity = 0.80f;
             p.settings.clarityEnabled = true;
             p.settings.clarityStrength = 0.25f;
-            m_Profiles.push_back(p);
-        }
-
-        // 5. Anime & Cel-Shaded
-        {
-            Profile p;
-            p.name = "Anime & Cel-Shaded";
-            p.description = "Vibrant line-art edge clarity and clean color fills";
-            p.isBuiltIn = true;
-            p.settings.contrast = 12.0f;
-            p.settings.saturation = 22.0f;
-            p.settings.vibrance = 28.0f;
+            p.settings.clarityThreshold = 0.20f;
             p.settings.sharpenEnabled = true;
-            p.settings.sharpenStrength = 0.45f;
-            p.settings.debandEnabled = true;
+            p.settings.sharpenStrength = 0.52f;
+            p.settings.sharpenThreshold = 0.12f;
+            p.settings.sharpenEdgeSensitivity = 0.80f;
             m_Profiles.push_back(p);
         }
 
-        // 6. Night Reading & Eye Care (ported from the web studio preset;
-        // values are the native-bridge equivalents of its UI values)
+        // 7. HDR Pop
         {
             Profile p;
-            p.name = "Night Reading & Eye Care";
-            p.description = "Subdued glare, reduced blue-light excitation with warm amber bias, and softened contrast to prevent eye fatigue.";
+            p.name = "HDR Pop";
+            p.description = "Wide-range highlight expansion, HDR-style tone curve and micro-contrast. The big, bright look.";
+            p.isBuiltIn = true;
+            p.settings.exposure = 0.25f;
+            p.settings.contrast = 16.0f;
+            p.settings.highlights = 20.0f;
+            p.settings.whites = 14.0f;
+            p.settings.shadows = 12.0f;
+            p.settings.hdrTone = 0.50f;
+            p.settings.localTone = 0.30f;
+            p.settings.midtonePunch = 0.20f;
+            p.settings.clarityEnabled = true;
+            p.settings.clarityStrength = 0.30f;
+            p.settings.clarityThreshold = 0.20f;
+            p.settings.sharpenEnabled = true;
+            p.settings.sharpenStrength = 0.38f;
+            p.settings.sharpenThreshold = 0.12f;
+            m_Profiles.push_back(p);
+        }
+
+        // 8. Night / Eye Care
+        {
+            Profile p;
+            p.name = "Night / Eye Care";
+            p.description = "Subdued glare, warm amber bias and softened contrast to prevent eye fatigue on late nights.";
             p.isBuiltIn = true;
             p.settings.brightness = -12.0f;
             p.settings.contrast = -6.0f;
@@ -439,48 +506,10 @@ namespace DesktopOverlay {
             p.settings.saturation = -10.0f;
             p.settings.sharpenEnabled = true;
             p.settings.sharpenStrength = 0.20f;
+            p.settings.sharpenThreshold = 0.12f;
+            p.settings.clarityThreshold = 0.20f;
             m_Profiles.push_back(p);
         }
-
-        // 7. High Clarity & Micro-Texture (ported from the web studio preset)
-        {
-            Profile p;
-            p.name = "High Clarity & Micro-Texture";
-            p.description = "Maximizes mid-tone separation and fine textile/surface relief using local contrast and edge-preserving filters.";
-            p.isBuiltIn = true;
-            p.settings.contrast = 10.0f;
-            p.settings.vibrance = 10.0f;
-            p.settings.localTone = 0.20f;
-            p.settings.textureStrength = 0.30f;
-            p.settings.clarityEnabled = true;
-            p.settings.clarityStrength = 0.45f;
-            p.settings.clarityRadius = 4.0f;
-            p.settings.clarityThreshold = 0.15f;
-            p.settings.sharpenEnabled = true;
-            p.settings.sharpenStrength = 0.55f;
-            p.settings.sharpenRadius = 1.0f;
-            p.settings.sharpenEdgeSensitivity = 0.80f;
-            m_Profiles.push_back(p);
-        }
-
-        // 8. Natural Faithful (Neutral) (ported from the web studio preset)
-        {
-            Profile p;
-            p.name = "Natural Faithful (Neutral)";
-            p.description = "Zero color distortion; strictly performs conservative unsharp masking to counteract monitor anti-aliasing blur.";
-            p.isBuiltIn = true;
-            p.settings.localTone = 0.10f;
-            p.settings.skinStructure = 0.15f;
-            p.settings.sharpenEnabled = true;
-            p.settings.sharpenStrength = 0.25f;
-            p.settings.sharpenRadius = 0.8f;
-            p.settings.sharpenThreshold = 0.14f;
-            p.settings.debandEnabled = true;
-            m_Profiles.push_back(p);
-        }
-
-        // Index 8 ("Custom Profile" in the launcher) is not a built-in:
-        // AddCustomProfile appends a saved custom profile there at runtime.
     }
 
 } // namespace DesktopOverlay

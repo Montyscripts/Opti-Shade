@@ -76,31 +76,6 @@ export interface EnhancementProfile {
   isBuiltin: boolean;
 }
 
-export interface DiagnosticMetrics {
-  gpuName: string;
-  vramUsageMB: number;
-  resolution: { width: number; height: number };
-  captureFps: number;
-  processingFps: number;
-  gpuFrameTimeMs: number;
-  cpuFrameTimeMs: number;
-  captureLatencyMs: number;
-  shaderProcessingLatencyMs: number;
-  presentationLatencyMs: number;
-  totalEndToEndLatencyMs: number;
-  activePassesCount: number;
-  hdrStatus: 'SDR (sRGB)' | 'HDR10 (Rec.2020 PQ)' | 'scRGB FP16';
-  captureBackend: 'DXGI Desktop Duplication' | 'Windows Graphics Capture';
-  passBreakdown: {
-    capture: number;
-    colorTransform: number;
-    lut3D: number;
-    clarity: number;
-    adaptiveSharpen: number;
-    presentation: number;
-  };
-}
-
 export interface HotkeyConfig {
   toggleKey: string;      // e.g. "Ctrl+Alt+E"
   nextProfileKey: string; // e.g. "Ctrl+Alt+Right"
@@ -108,20 +83,12 @@ export interface HotkeyConfig {
   resetKey: string;       // e.g. "Ctrl+Alt+R"
   emergencyKey: string;   // e.g. "Ctrl+Alt+Esc"
   cycleMonitorKey?: string; // e.g. "Ctrl+Alt+M"
+  prevMonitorKey?: string;  // e.g. "Ctrl+Alt+Shift+M"
   quitKey?: string;         // e.g. "Ctrl+Alt+Q"
 }
 
-export interface MonitorInfo {
-  id: number;
-  name: string;
-  resolution: string;
-  refreshRate: number;
-  isPrimary: boolean;
-  hdrSupported: boolean;
-}
+/** One hotkey set per monitor index. Monitor 0 ships with the defaults;
+ *  other monitors start empty so two engine heads never fight over the
+ *  same Windows-wide combo unless the user deliberately sets it twice. */
+export type HotkeySets = Record<number, HotkeyConfig>;
 
-export interface WindowInfo {
-  hwnd: string;
-  title: string;
-  processName: string;
-}

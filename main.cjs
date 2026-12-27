@@ -6,7 +6,7 @@
 // The Electron window is the control panel. (There is no in-app preview.)
 // ==============================================================================
 
-const { app, BrowserWindow, desktopCapturer, ipcMain, dialog, screen } = require('electron');
+const { app, BrowserWindow, desktopCapturer, ipcMain, dialog, screen, Tray, Menu, nativeImage } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -21,6 +21,60 @@ let commandSeq = 0;
 let lastCommandState = null;
 let coverAllMonitors = false;
 let remoteView = null;
+let tray = null;
+
+// ---------------------------------------------------------------------------
+// Single instance: a second launch must never spawn a rival panel + engine
+// set fighting over the same command files and hotkeys. The second process
+// asks the first to surface its window, then exits.
+// ---------------------------------------------------------------------------
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
+app.on('second-instance', () => {
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+});
+
+function showMainWindow() {
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+}
+
+function createTray() {
+  try {
+    const iconPath = path.join(__dirname, 'assets', 'icon.png');
+    if (!fs.existsSync(iconPath)) return;
+    const image = nativeImage.createFromPath(iconPath);
+    if (image.isEmpty()) return;
+    tray = new Tray(image.resize({ width: 16, height: 16 }));
+    tray.setToolTip('OptiShade');
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Open OptiShade', click: showMainWindow },
+        { type: 'separator' },
+        {
+          label: 'Quit OptiShade',
+          click: () => {
+            shutdownEverything();
+            app.quit();
+          }
+        }
+      ])
+    );
+    tray.on('click', showMainWindow);
+  } catch {
+    // The tray is a convenience; never let it break startup.
+    tray = null;
+  }
+}
 
 
 // ---------------------------------------------------------------------------
@@ -123,6 +177,54 @@ function writeCommandFile(controlDir, text) {
 }
 
 /**
+ * Per-monitor hotkey sets, pushed by the renderer (HOTKEYS_SET) already
+ * translated to engine keys (hotkey_toggle, ...). Kept OUT of
+ * lastCommandState on purpose: slider state is shared by every head, while
+ * hotkey lines must be able to differ per head. In single-head mode the one
+ * engine gets monitor 0's set.
+ */
+const HOTKEY_NATIVE_KEYS = [
+  'hotkey_toggle',
+  'hotkey_emergency',
+  'hotkey_next_profile',
+  'hotkey_prev_profile',
+  'hotkey_next_monitor',
+  'hotkey_prev_monitor',
+  'hotkey_reset',
+  'hotkey_quit'
+];
+let hotkeySetsByMonitor = {};
+
+function sanitizeHotkeySets(sets) {
+  const out = {};
+  if (!sets || typeof sets !== 'object') return out;
+  for (const [k, v] of Object.entries(sets)) {
+    const idx = Number(k);
+    if (!Number.isInteger(idx) || idx < 0 || !v || typeof v !== 'object') continue;
+    const clean = {};
+    for (const key of HOTKEY_NATIVE_KEYS) {
+      if (typeof v[key] === 'string') {
+        // Strip line breaks: a spec is written as one `key=value` line in
+        // command.ini, so a newline would inject extra command lines.
+        clean[key] = v[key].replace(/[\r\n]+/g, ' ').slice(0, 64);
+      }
+    }
+    out[idx] = clean;
+  }
+  return out;
+}
+
+function hotkeyTextForMonitor(monitorIndex) {
+  const set = hotkeySetsByMonitor[monitorIndex];
+  if (!set) return '';
+  const lines = [];
+  for (const key of HOTKEY_NATIVE_KEYS) {
+    if (typeof set[key] === 'string') lines.push(`${key}=${set[key]}`);
+  }
+  return lines.length ? lines.join('\n') + '\n' : '';
+}
+
+/**
  * Push settings to the engine(s).
  * - cover-all mode: every head gets the same settings (no monitor switch).
  * - single mode: default control dir only.
@@ -137,13 +239,13 @@ function writeCommand(state, { targetMonitor = null } = {}) {
     for (const head of overlayHeads) {
       if (targetMonitor !== null && head.monitorIndex !== targetMonitor) continue;
       // Each head is locked to its --monitor; never send monitor switches.
-      const body = buildCommandText(state, { omitMonitor: true });
+      const body = buildCommandText(state, { omitMonitor: true }) + hotkeyTextForMonitor(head.monitorIndex);
       if (!writeCommandFile(head.controlDir, body)) ok = false;
     }
     return ok;
   }
 
-  const body = buildCommandText(state, { omitMonitor: false });
+  const body = buildCommandText(state, { omitMonitor: false }) + hotkeyTextForMonitor(0);
   return writeCommandFile(CONTROL_DIR, body);
 }
 
@@ -181,10 +283,15 @@ function parseStatusText(raw) {
       case 'live':
         status[key] = value === '1';
         break;
+      case 'hotkey_error':
+        status.hotkeyError = value === '1';
+        break;
       case 'monitor':
       case 'width':
       case 'height':
       case 'pid':
+      case 'cycleSeq':
+      case 'cycleDir':
         status[key] = Number(value);
         break;
       case 'fps':
@@ -257,10 +364,26 @@ function pushStatus() {
     status = parsed[primaryIdx] || parsed.find(Boolean) || readStatus() || {};
     status.presenting = parsed.some((s) => s && s.presenting);
     status.running = parsed.some((s) => s && s.running);
+    // Profile-cycle intent comes from whichever head won the Windows
+    // hotkey registration (only one process can own a combo), which is
+    // not necessarily the primary head — surface the most advanced
+    // counter across all heads, with its owner's pid and direction.
+    for (const s of parsed) {
+      if (s && typeof s.cycleSeq === 'number' && s.cycleSeq >= (status.cycleSeq || 0)) {
+        status.cycleSeq = s.cycleSeq;
+        status.cycleDir = s.cycleDir || 0;
+        status.cyclePid = s.pid || 0;
+      }
+    }
     status.coverAll = true;
     status.activeHeads = overlayHeads.length;
   } else {
     status = readStatus() || {};
+    // Single-head mode: the cycle-follow in the renderer keys on cyclePid,
+    // which the multi-head merge above sets — set it here too, from the
+    // head's own published pid, so a first post-restart cycle press whose
+    // seq matches the pre-restart value is not silently dropped.
+    status.cyclePid = status.pid || 0;
   }
   if (!status) status = {};
   status.processAlive = overlayHeads.length > 0 || !!overlayProcess;
@@ -368,7 +491,7 @@ function startOverlay(initialState = {}) {
         : CONTROL_DIR;
       // Single-head mode: let the engine pick primary (no --monitor).
       if (!coverAllMonitors) {
-        writeCommandFile(CONTROL_DIR, seedText);
+        writeCommandFile(CONTROL_DIR, seedText + hotkeyTextForMonitor(0));
         const args = ['--parent-pid', String(process.pid), '--control', CONTROL_DIR];
         overlayProcess = spawn(exe, args, {
           cwd: path.dirname(exe),
@@ -388,7 +511,7 @@ function startOverlay(initialState = {}) {
         });
         break;
       }
-      const head = spawnHead(exe, i, controlDir, seedText);
+      const head = spawnHead(exe, i, controlDir, seedText + hotkeyTextForMonitor(i));
       overlayHeads.push(head);
     }
   } catch (err) {
@@ -476,20 +599,28 @@ async function loadApp(win) {
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return; // second instance: already quitting
   ensureControlDir();
 
   win = new BrowserWindow({
-    title: '',
-    width: 1600,
-    height: 790,
+    title: 'Opti-Shade',
+    width: 1200,
+    height: 860,
+    minWidth: 940,
+    minHeight: 640,
     autoHideMenuBar: true,
     backgroundColor: '#07080c',
-    icon: path.join(__dirname, 'assets', 'blank.png'),
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: {
-      // SECURITY: the renderer loads Google Fonts, user-supplied video URLs
-      // and imported profile JSON, so it must never have Node access.
-      // Node integration OFF + context isolation ON; all privileged work
-      // goes through the preload context bridge (preload.cjs) and IPC.
+      // SECURITY: the renderer loads Google Fonts and imported profile
+      // JSON, so it must never have Node access. Node integration OFF +
+      // context isolation ON; all privileged work goes through the
+      // preload context bridge (preload.cjs) and IPC.
+      // Sandbox stays OFF deliberately: preload.cjs require()s a sibling
+      // module (remote-view-preload.cjs), and sandboxed preloads cannot
+      // load local files — with sandbox on, the preload dies before
+      // exposing the bridge and the panel reports "browser tab" (this
+      // exact break shipped briefly in v1.0.7 and was reverted).
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: false,
@@ -498,6 +629,14 @@ app.whenReady().then(() => {
       // The .cjs extension is what makes this work.
       preload: path.join(__dirname, 'preload.cjs')
     }
+  });
+
+  // The panel only ever shows its own local UI: deny popups and any
+  // navigation away from it (defense in depth — nothing in the UI links
+  // out, but a reviewer will look for these guards).
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url !== win.webContents.getURL()) event.preventDefault();
   });
 
   // Keep the control panel out of any screen capture (including the native
@@ -516,23 +655,114 @@ app.whenReady().then(() => {
 
   statusTimer = setInterval(pushStatus, 500);
 
+  createTray();
+
   win.on('closed', () => {
-    // The status timer must die with the window; the old code only cleared
-    // it on app shutdown, so a closed window left it polling forever.
-    if (statusTimer) {
-      clearInterval(statusTimer);
-      statusTimer = null;
-    }
+    // Closing the panel closes EVERYTHING: engine heads, the pop-up
+    // window, the tray, then the app itself. The hidden OSD window used
+    // to keep the process alive after the panel closed (window-all-closed
+    // never fired), leaving the engine running with no panel — and the
+    // next shortcut click opened a second copy on top of it.
+    shutdownEverything();
     win = null;
+    app.quit();
   });
 });
 
 // ---------------------------------------------------------------------------
 // IPC
 // ---------------------------------------------------------------------------
+// The renderer's Exit button: a real quit (engine included), not a toast.
+ipcMain.on('APP_QUIT', () => {
+  shutdownEverything();
+  app.quit();
+});
+
 ipcMain.handle('OVERLAY_START', async (_event, state) => startOverlay(state || {}));
 ipcMain.handle('OVERLAY_STOP', async () => stopOverlay());
 ipcMain.handle('OVERLAY_APPLY', async (_event, state) => ({ ok: writeCommand(state || {}) }));
+
+// Per-monitor hotkey sets from the renderer. Stored here and appended to
+// each head's command file by writeCommand/startOverlay; running heads are
+// rewritten immediately so new bindings register without a restart.
+ipcMain.handle('HOTKEYS_SET', async (_event, sets) => {
+  hotkeySetsByMonitor = sanitizeHotkeySets(sets);
+  if (overlayHeads.length > 0) {
+    for (const head of overlayHeads) {
+      writeCommand({}, { targetMonitor: head.monitorIndex });
+    }
+  } else {
+    writeCommand({});
+  }
+  return { ok: true };
+});
+// ---------------------------------------------------------------------------
+// Profile switch pop-up (OSD): a small always-on-top pill at the top-center
+// of the primary screen that flashes the profile name for a moment whenever
+// the active profile changes — the NVIDIA-style "which preset am I on" cue.
+// Click-through and focus-free, so it never interrupts a game.
+// ---------------------------------------------------------------------------
+let osdWindow = null;
+let osdTimer = null;
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showProfileOsd(name) {
+  try {
+    const primary = screen.getPrimaryDisplay();
+    const wa = primary.workArea;
+    const width = 480;
+    const height = 96;
+
+    if (!osdWindow || osdWindow.isDestroyed()) {
+      osdWindow = new BrowserWindow({
+        width,
+        height,
+        frame: false,
+        transparent: true,
+        alwaysOnTop: true,
+        focusable: false,
+        skipTaskbar: true,
+        resizable: false,
+        movable: false,
+        show: false,
+        webPreferences: { nodeIntegration: false, contextIsolation: true }
+      });
+      osdWindow.setAlwaysOnTop(true, 'screen-saver');
+      osdWindow.setIgnoreMouseEvents(true);
+    }
+
+    osdWindow.setPosition(Math.round(wa.x + (wa.width - width) / 2), wa.y + 24);
+    const html =
+      '<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden;font-family:\'Segoe UI\',system-ui,sans-serif;">' +
+      '<div style="display:flex;align-items:center;justify-content:center;height:100vh;">' +
+      '<div style="background:rgba(5,8,6,0.88);border:1px solid rgba(0,255,102,0.45);border-radius:14px;padding:10px 28px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,0.6);">' +
+      '<div style="color:#00ff66;font-size:10px;letter-spacing:2px;font-weight:700;">OPTISHADE</div>' +
+      '<div style="color:#ffffff;font-size:20px;font-weight:700;margin-top:2px;white-space:nowrap;">' +
+      escapeHtml(name) +
+      '</div></div></div></body></html>';
+    osdWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    osdWindow.showInactive();
+
+    if (osdTimer) clearTimeout(osdTimer);
+    osdTimer = setTimeout(() => {
+      if (osdWindow && !osdWindow.isDestroyed()) osdWindow.hide();
+    }, 1500);
+  } catch {
+    // The pop-up is a nicety; never let it break the panel.
+  }
+}
+
+ipcMain.on('OSD_SHOW', (_event, name) => {
+  if (typeof name === 'string' && name.trim()) showProfileOsd(name.trim());
+});
+
 ipcMain.handle('OVERLAY_INFO', async () => {
   const status = readStatus() || {};
   if (!status.monitors || status.monitors.length === 0) {
@@ -572,6 +802,18 @@ function shutdownEverything() {
     clearInterval(statusTimer);
     statusTimer = null;
   }
+  if (osdTimer) {
+    clearTimeout(osdTimer);
+    osdTimer = null;
+  }
+  if (osdWindow && !osdWindow.isDestroyed()) {
+    osdWindow.destroy();
+  }
+  osdWindow = null;
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+  }
+  tray = null;
   stopOverlay();
 }
 

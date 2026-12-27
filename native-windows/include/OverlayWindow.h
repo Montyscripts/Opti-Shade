@@ -6,6 +6,7 @@
 #pragma once
 
 #include <windows.h>
+#include <atomic>
 #include <cstdint>
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
@@ -37,6 +38,12 @@ namespace DesktopOverlay {
         HWND GetHwnd() const { return m_Hwnd; }
         bool IsVisible() const { return m_IsVisible; }
 
+        // Display-change notification: WndProc sets this on
+        // WM_DISPLAYCHANGE (plug/unplug/resolution/rotation); the App
+        // loop consumes it and re-enumerates its monitor list.
+        void NoteDisplayChange() { m_DisplayChanged.store(true); }
+        bool ConsumeDisplayChange() { return m_DisplayChanged.exchange(false); }
+
         static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     private:
@@ -45,6 +52,7 @@ namespace DesktopOverlay {
         bool m_IsVisible = false;
         bool m_ClickThrough = true;
         bool m_RemoteVisible = false;  // remote-desktop fix: see SetCaptureVisible
+        std::atomic<bool> m_DisplayChanged{false};
 
         // Whatever window was legitimately focused (the game, a browser,
         // OptiShade itself) before this overlay appeared, or the last window

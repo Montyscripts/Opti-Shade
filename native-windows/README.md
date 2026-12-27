@@ -58,7 +58,7 @@ These hotkeys operate globally across all games, desktop apps, and full-screen w
 - **Ctrl + Alt + E** : Toggle Enhancement ON / OFF instantly
 - **Ctrl + Alt + Right** : Next Visual Profile
 - **Ctrl + Alt + Left** : Previous Visual Profile
-- **Ctrl + Alt + R** : Reset to Default Balanced Profile
+- **Ctrl + Alt + R** : Reset to the Faithful Profile
 - **Ctrl + Alt + Q** : Clean Exit and Teardown (restores desktop)
 - **Ctrl + Alt + Esc** : Emergency Disable
 
@@ -66,15 +66,17 @@ These hotkeys operate globally across all games, desktop apps, and full-screen w
 
 ## Built-In Visual Profiles
 
-1. **HDR Dynamic Expand (Default)**: Expands dynamic range, vivid color separation, subtle edge crispness.
-2. **Cinema 4K**: Filmic contrast, warm temperature, highlight preservation.
-3. **Tactical Game**: High-performance CAS sharpening and shadow uncrush for competitive gaming.
-4. **Violence Clarity**: Extreme edge contrast and target visibility.
-5. **Anime & Cel-Shaded**: High vibrance, bold boundary edge distinction.
-6. **Night Reading & Eye Care**: Blue-light attenuation and soothing warmth.
-7. **High Clarity & Micro-Texture**: Subtle micro-contrast boost for high-density monitors.
-8. **Natural Faithful**: Neutral color response with subtle debanding.
-9. **Custom Profile**: User-defined parameters.
+The same eight built-ins the control panel shows — same names, order and values:
+
+1. **Faithful**: Near-original picture, a whisper of sharpening.
+2. **Natural**: A gentle, believable lift.
+3. **Cinematic**: Filmic HDR tone, warm light, soft vignette.
+4. **Extreme**: Everything turned up — the overdrive look.
+5. **Video**: Faces and light tuned for watching people on screen.
+6. **Gaming**: Shadow lift + strong clarity/sharpening for dark scenes.
+7. **HDR Pop**: Big, bright, wide-range look with an HDR-style tone curve.
+8. **Night / Eye Care**: Warm, dim and soft for late nights.
+9. **Custom Profile**: User-defined parameters (added at runtime).
 
 ---
 
@@ -90,9 +92,9 @@ When launched via `overlay.bat`, connected displays are automatically enumerated
 
 ---
 
-## Legacy C# Fallback
+## Legacy C# Fallback — Retired
 
-The legacy C# implementation (`engine/WindowsOverlay.cs`) remains available in `overlay.bat` via option `[F]`, but is strictly classified as a **limited fallback**. It cannot apply real GPU pixel sharpening and is only provided for machines without a C++ development environment.
+The legacy C# implementation (`engine/WindowsOverlay.cs`, and `overlay.bat`'s old `[F]` option) was removed Dec 27, 2026. It was a separate gamma-ramp-based product under the same name — no GPU sharpening — and keeping it reachable risked users running the wrong overlay. The C++ engine in this folder is the only overlay.
 
 ---
 

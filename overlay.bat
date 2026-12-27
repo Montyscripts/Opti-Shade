@@ -54,7 +54,7 @@ if exist "native-windows\build\Release\DesktopVisualEnhanceOverlay.exe" (
     set IS_REAL_D3D11=1
 )
 
-:: If the real D3D11 engine was NOT found, prompt user to build it or choose fallback
+:: If the real D3D11 engine was NOT found, prompt user to build it
 if "!IS_REAL_D3D11!"=="0" goto show_engine_menu
 goto prepare_launch
 
@@ -77,7 +77,6 @@ echo.
 
 :menu_prompt
 echo   [B] BUILD the Real D3D11 Overlay Now (Recommended)
-echo   [F] Run Limited C# Fallback (Low quality)
 echo   [Q] Quit
 echo.
 set "USER_ENGINE_CHOICE="
@@ -92,8 +91,6 @@ if not defined USER_ENGINE_CHOICE (
 
 if /i "%USER_ENGINE_CHOICE%"=="b" goto do_build_d3d11
 if /i "%USER_ENGINE_CHOICE%"=="build" goto do_build_d3d11
-if /i "%USER_ENGINE_CHOICE%"=="f" goto setup_cs_fallback
-if /i "%USER_ENGINE_CHOICE%"=="fallback" goto setup_cs_fallback
 if /i "%USER_ENGINE_CHOICE%"=="q" goto exit_launcher
 if /i "%USER_ENGINE_CHOICE%"=="quit" goto exit_launcher
 
@@ -141,77 +138,12 @@ echo.
 echo ==============================================================================
 echo [NOTICE] Build did not complete or was cancelled.
 echo ==============================================================================
-echo Would you like to launch the limited C# fallback engine instead?
-set "FALLBACK_CHOICE="
-set /p FALLBACK_CHOICE="Run Limited C# Fallback? [Y/N, default N]: "
-if /i "!FALLBACK_CHOICE!"=="Y" goto setup_cs_fallback
+echo Build the real engine with option [B] and try again.
 
 echo.
 echo Press any key to close this window...
 pause >nul
 exit /b 1
-
-:setup_cs_fallback
-echo.
-echo ==============================================================================
-echo  [LIMITED FALLBACK] Launching legacy C# Gamma Ramp Engine
-echo  NOTE: This engine only adjusts gamma curves and CANNOT apply real GPU
-echo  Contrast-Adaptive Sharpening (CAS). For the real experience, run build.bat.
-echo ==============================================================================
-echo.
-
-set SOURCE_FILE=engine\WindowsOverlay.cs
-if not exist "!SOURCE_FILE!" (
-    if exist "native-windows\engine\WindowsOverlay.cs" (
-        set SOURCE_FILE=native-windows\engine\WindowsOverlay.cs
-    )
-)
-
-set NEED_COMPILE=0
-if not exist "WindowsOverlay.exe" (
-    set NEED_COMPILE=1
-) else (
-    for /f %%a in ('powershell -NoProfile -Command "if ((Get-Item '%SOURCE_FILE%').LastWriteTime -gt (Get-Item 'WindowsOverlay.exe').LastWriteTime) { '1' } else { '0' }" 2^>nul') do set NEED_COMPILE=%%a
-)
-
-if "!NEED_COMPILE!"=="" set NEED_COMPILE=1
-
-if !NEED_COMPILE! EQU 1 (
-    echo [INFO] Compiling C# fallback engine...
-    set CSC_PATH=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
-    if not exist "!CSC_PATH!" (
-        set CSC_PATH=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe
-    )
-
-    if exist "!CSC_PATH!" (
-        if exist "!SOURCE_FILE!" (
-            "!CSC_PATH!" /nologo /target:winexe /optimize+ /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:WindowsOverlay.exe "!SOURCE_FILE!"
-            if exist "WindowsOverlay.exe" (
-                set OVERLAY_EXE=WindowsOverlay.exe
-            )
-        )
-    )
-
-    if "!OVERLAY_EXE!"=="" (
-        powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-Type -TypeDefinition (Get-Content -Raw '%SOURCE_FILE%') -ReferencedAssemblies 'System.Windows.Forms','System.Drawing' -OutputAssembly 'WindowsOverlay.exe' -OutputType WindowsApplication" 2>nul
-        if exist "WindowsOverlay.exe" (
-            set OVERLAY_EXE=WindowsOverlay.exe
-        )
-    )
-) else (
-    set OVERLAY_EXE=WindowsOverlay.exe
-)
-
-if "!OVERLAY_EXE!"=="" (
-    echo.
-    echo [ERROR] Could not build C# fallback binary.
-    echo.
-    echo Press any key to close this window...
-    pause >nul
-    exit /b 1
-)
-
-goto prepare_launch
 
 :prepare_launch
 :: 5. Enumerate Connected Displays

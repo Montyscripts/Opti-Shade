@@ -146,9 +146,10 @@ namespace DesktopOverlay {
         float skinWarmth = 0.0f;        // -1..+1 skin-only warmth (Color pass)
 
         // Atmospheric
-        // NOTE: bloom is a web-preview-only effect. These two fields are
-        // kept so profile files round-trip, but no native shader consumes
-        // them — the UI labels bloom "(preview only)".
+        // NOTE: bloom was a preview-only effect and the preview is gone;
+        // the panel has no bloom control (removed Dec 22, 2026). These
+        // two fields are kept only so old profile files round-trip — no
+        // shader consumes them and nothing in the UI exposes them.
         bool  bloomEnabled = false;
         float bloomIntensity = 0.0f;
         bool  vignetteEnabled = false;

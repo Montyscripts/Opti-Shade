@@ -66,6 +66,13 @@ namespace DesktopOverlay {
         m_CommandPath    = m_Dir + L"\\command.ini";
         m_StatusPath     = m_Dir + L"\\status.ini";
         m_StatusTempPath = m_Dir + L"\\status.tmp";
+
+        // A fresh engine must never act on a PREVIOUS session's leftover
+        // command file (a stale quit=1 would kill it on the first poll;
+        // stale settings would silently override the panel). The panel
+        // rewrites the command file as soon as it starts the engine, so
+        // deleting leftovers here loses nothing.
+        DeleteFileW(m_CommandPath.c_str());
         return true;
     }
 
@@ -131,6 +138,15 @@ namespace DesktopOverlay {
                 if (idx >= 0) { cmd.hasProfile = true; cmd.profileIndex = idx; }
                 continue;
             }
+            // User hotkeys: spec strings ("Ctrl+Alt+E"); empty value unbinds.
+            if (key == "hotkey_toggle")       { cmd.hasHotkeys = true; cmd.hotkeyToggle = val; continue; }
+            if (key == "hotkey_emergency")    { cmd.hasHotkeys = true; cmd.hotkeyEmergency = val; continue; }
+            if (key == "hotkey_next_profile") { cmd.hasHotkeys = true; cmd.hotkeyNextProfile = val; continue; }
+            if (key == "hotkey_prev_profile") { cmd.hasHotkeys = true; cmd.hotkeyPrevProfile = val; continue; }
+            if (key == "hotkey_next_monitor") { cmd.hasHotkeys = true; cmd.hotkeyNextMonitor = val; continue; }
+            if (key == "hotkey_prev_monitor") { cmd.hasHotkeys = true; cmd.hotkeyPrevMonitor = val; continue; }
+            if (key == "hotkey_reset")        { cmd.hasHotkeys = true; cmd.hotkeyReset = val; continue; }
+            if (key == "hotkey_quit")         { cmd.hasHotkeys = true; cmd.hotkeyQuit = val; continue; }
 
             // ---- effect settings -----------------------------------------
             // Colour / tone values use the same -100..+100 scale the UI uses,

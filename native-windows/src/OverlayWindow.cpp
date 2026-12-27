@@ -236,6 +236,13 @@ namespace DesktopOverlay {
             return DefWindowProc(hWnd, msg, wParam, lParam);
         }
 
+        case WM_DISPLAYCHANGE:
+            // A monitor was plugged/unplugged or the resolution/rotation
+            // changed. The App's monitor list is stale from this moment —
+            // flag it; the App loop re-enumerates and re-aims.
+            if (self) self->NoteDisplayChange();
+            return DefWindowProc(hWnd, msg, wParam, lParam);
+
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;

@@ -7,7 +7,8 @@
 // ==============================================================================
 
 import { useEffect, useState } from 'react';
-import { ProcessingMode, ShaderParameters } from '../types';
+import { HotkeySets, ProcessingMode, ShaderParameters } from '../types';
+import { hotkeysToNativeState } from './hotkeys';
 
 export interface OverlayMonitor {
   index: number;
@@ -27,6 +28,13 @@ export interface OverlayStatus {
   width: number;
   height: number;
   fps: number;
+  pid: number;
+  cycleSeq: number;
+  cycleDir: number;
+  cyclePid: number;
+  hotkeyError: boolean;
+  coverAll: boolean;
+  activeHeads: number;
   monitors: OverlayMonitor[];
 }
 
@@ -41,6 +49,13 @@ export const EMPTY_STATUS: OverlayStatus = {
   width: 0,
   height: 0,
   fps: 0,
+  pid: 0,
+  cycleSeq: 0,
+  cycleDir: 0,
+  cyclePid: 0,
+  hotkeyError: false,
+  coverAll: false,
+  activeHeads: 0,
   monitors: []
 };
 
@@ -56,6 +71,9 @@ interface OptiShadeBridge {
   start: (state: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
   stop: () => Promise<{ ok: boolean }>;
   apply: (state: Record<string, unknown>) => Promise<{ ok: boolean }>;
+  setHotkeys?: (sets: Record<number, Record<string, string>>) => Promise<{ ok: boolean }>;
+  showProfileOSD?: (name: string) => void;
+  quitApp?: () => void;
   onStatus: (fn: (status: Partial<OverlayStatus>) => void) => () => void;
 }
 
@@ -167,6 +185,44 @@ export async function stopNativeOverlay(): Promise<void> {
   const api = bridge();
   if (!api) return;
   await api.stop();
+}
+
+/**
+ * Push the per-monitor hotkey sets to the main process, which appends each
+ * monitor's hotkey_* lines to that engine head's command file. The engine
+ * re-registers its Windows hotkeys from those lines, so a binding edited in
+ * Settings takes effect without restarting the overlay.
+ */
+export function pushHotkeySets(sets: HotkeySets): void {
+  const api = bridge();
+  if (!api || !api.setHotkeys) return;
+  const translated: Record<number, Record<string, string>> = {};
+  for (const [k, v] of Object.entries(sets)) {
+    translated[Number(k)] = hotkeysToNativeState(v);
+  }
+  api.setHotkeys(translated).catch(() => undefined);
+}
+
+/** Flash the profile name at the top of the screen (main-process OSD). */
+export function showProfileOSD(name: string): void {
+  const api = bridge();
+  if (!api || !api.showProfileOSD) return;
+  try {
+    api.showProfileOSD(name);
+  } catch {
+    /* the pop-up is optional */
+  }
+}
+
+/** Quit the whole app (panel + engine) from the renderer's Exit button. */
+export function quitApp(): void {
+  const api = bridge();
+  if (!api || !api.quitApp) return;
+  try {
+    api.quitApp();
+  } catch {
+    /* nothing else the renderer can do */
+  }
 }
 
 // --- throttled live updates -------------------------------------------------
